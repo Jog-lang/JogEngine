@@ -12,11 +12,12 @@ Reusable CPU-3D packages for Jog (`module jog_engine`, `kind library`) plus a Wo
 
 ```
 JogEngine/
-  jog.mod                 # export math/time/core/world/app/jobs/assets/msg/…
-  engine/math/ time/ core/ world/ app/ jobs/ assets/
+  jog.mod                 # export math/time/core/world/app/scene/jobs/assets/msg/…
+  engine/math/ time/ core/ world/ app/ scene/ jobs/ assets/
   engine/msg/ collision/ render2d/ render3d/ audio/
   deps/jog_sdl-*.jogz     # packed JogSDL (gitignored; scripts/pack-deps.sh)
   examples/core_loop/     # Clock/System/PhaseQueue/World/App smoke
+  examples/hybrid_demo/   # tile/cube scene ownership shell (not Dust2)
   examples/raycaster/     # native 3D demo
   examples/dust2_fps/     # OBJ soft-mesh FPS (WASD + jump)
   examples/tilemap2d/     # Phase 2 tiles+sprites+UI
@@ -85,6 +86,16 @@ JOGENGINE_CORE_SMOKE=1 ./out/core_loop
 ```
 
 (`jog_f32_bits` is in the JogCompiler runtime — no host `libf32bits`.)
+
+## Hybrid demo shell
+
+```bash
+cd examples/hybrid_demo
+"$JOG_BUILD" build -o out/hybrid_demo
+JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
+```
+
+Tile/cube level host via `engine.scene` (hooks for events/physics/dynamic level/graphics). Not Dust2.
 
 
 ## Library check
