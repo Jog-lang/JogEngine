@@ -1,5 +1,5 @@
-// Hybrid demo shell: scene ownership + replaceable engine.bus (JOG-252/253).
-// Frame phases drive INPUT → SIM → RENDER bus dispatch; other hooks unbound.
+// Hybrid demo shell: scene + bus + dynamic level (JOG-252/253/254).
+// Frame phases drive INPUT → SIM → RENDER bus dispatch; level dirty flush on SIM.
 // Smoke: JOGENGINE_HYBRID_SMOKE=1
 import jog_sdl.sdl
 import jog_engine.engine.core
@@ -7,6 +7,7 @@ import jog_engine.engine.world
 import jog_engine.engine.app
 import jog_engine.engine.scene
 import jog_engine.engine.bus
+import jog_engine.engine.level
 import jog_engine.engine.jobs
 import jog_engine.engine.msg
 import jog_engine.engine.render3d
@@ -34,6 +35,7 @@ var bus_input_seen: i64 = 0
 var bus_sim_seen: i64 = 0
 var bus_render_seen: i64 = 0
 var smoke_key_pushed: i64 = 0
+var level_rebuild_hits: i64 = 0
 
 fn wants_smoke(): i64 {
     val p = getenv(c"JOGENGINE_HYBRID_SMOKE")
@@ -100,6 +102,15 @@ fn *DemoBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, 
     }
 }
 
+// LevelRunner — counts dirty flushes (physics resolve lands in JOG-255).
+struct DemoLevelRunner {
+    tag: i64
+}
+
+fn *DemoLevelRunner.on_rebuild(s: *Scene, ud: *byte) {
+    level_rebuild_hits = level_rebuild_hits + 1
+}
+
 struct DemoRunner {
     tag: i64
 }
@@ -127,6 +138,8 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
             bus_dispatch(BUS_PHASE_SIM, bus_runner as BusRunner)
             scene_physics_step(g_scene, dt)
             scene_level_rebuild(g_scene)
+            var level_runner = DemoLevelRunner(tag: 0)
+            level_rebuild(g_scene, level_runner as LevelRunner, null)
         }
         return
     }
@@ -161,16 +174,12 @@ fn empty_world(): World {
 }
 
 fn seed_hybrid_scene(s: *Scene): i64 {
-    if (scene_seed_room(s) == 0) {
+    level_reset_stats()
+    // Dynamic sample map via engine.level (not Dust2; replaceable).
+    if (level_sample_map(s) == 0) {
         return 0
     }
-    // Interior pillar + a few cube props (generic, not Dust2 meshes).
-    if (scene_set_tile(s, 5, 5, SCENE_TILE_WALL) == 0) {
-        return 0
-    }
-    if (scene_set_tile(s, 10, 8, SCENE_TILE_WALL) == 0) {
-        return 0
-    }
+    // Cube props (generic placeholders).
     if (scene_add_cube(s, 3.5, 0.5, 3.5, CUBE_KIND_PROP) < 0) {
         return 0
     }
@@ -178,6 +187,42 @@ fn seed_hybrid_scene(s: *Scene): i64 {
         return 0
     }
     if (scene_add_cube(s, 12.0, 0.5, 12.0, CUBE_KIND_PROP) < 0) {
+        return 0
+    }
+    return 1
+}
+
+// Smoke: create a wall, destroy another, query solids — proves mutate API.
+fn smoke_level_mutate(s: *Scene): i64 {
+    val before = level_wall_count(s)
+    if (level_create_wall(s, 4, 4) == 0) {
+        return 0
+    }
+    if (level_get(s, 4, 4) != LEVEL_TILE_WALL) {
+        return 0
+    }
+    if (level_solid(s, 4, 4) == 0) {
+        return 0
+    }
+    // Destroy an interior pillar from the sample map.
+    if (level_destroy_wall(s, 5, 5) == 0) {
+        return 0
+    }
+    if (level_get(s, 5, 5) != LEVEL_TILE_FLOOR) {
+        return 0
+    }
+    if (level_solid(s, 5, 5) != 0) {
+        return 0
+    }
+    val after = level_wall_count(s)
+    // +1 create, -1 destroy → same count; niche walls from sample remain.
+    if (after != before) {
+        return 0
+    }
+    if (level_creates() < 1 || level_destroys() < 1) {
+        return 0
+    }
+    if (level_dirty() == 0) {
         return 0
     }
     return 1
@@ -272,7 +317,14 @@ fn main() {
     bus_quit = 0
     smoke_key_pushed = 0
 
-    print("hybrid_demo: scene + bus INPUT/SIM/RENDER; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
+    print("hybrid_demo: scene + bus + level; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
+
+    // Prove create/destroy before the frame loop (marks dirty → rebuild on first SIM).
+    if (smoke != 0) {
+        if (smoke_level_mutate(&scene) == 0) {
+            panic("hybrid_demo level mutate failed\n")
+        }
+    }
 
     var frames: i64 = 0
     var running: i64 = 1
@@ -309,11 +361,23 @@ fn main() {
         if (scene_ok(&scene) == 0) {
             panic("hybrid_demo scene not ok\n")
         }
-        if (scene_get_tile(&scene, 0, 0) != SCENE_TILE_WALL) {
+        if (level_get(&scene, 0, 0) != LEVEL_TILE_WALL) {
             panic("hybrid_demo border wall missing\n")
         }
-        if (scene_get_tile(&scene, 2, 2) != SCENE_TILE_FLOOR) {
+        if (level_get(&scene, 2, 2) != LEVEL_TILE_FLOOR) {
             panic("hybrid_demo floor missing\n")
+        }
+        if (level_get(&scene, 4, 4) != LEVEL_TILE_WALL) {
+            panic("hybrid_demo created wall missing\n")
+        }
+        if (level_get(&scene, 5, 5) != LEVEL_TILE_FLOOR) {
+            panic("hybrid_demo destroyed wall still solid\n")
+        }
+        if (level_wall_count(&scene) < 1) {
+            panic("hybrid_demo wall_count empty\n")
+        }
+        if (level_rebuild_hits < 1) {
+            panic("hybrid_demo level rebuild missing\n")
         }
         if (scene_cube_count(&scene) != 3) {
             panic("hybrid_demo cube count mismatch\n")
