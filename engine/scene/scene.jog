@@ -1,0 +1,392 @@
+// Hybrid tile/cube scene ownership (JOG-252).
+// Owns the level host: tile grid + cube prop slots + optional World bind.
+// Later leaves plug events (JOG-253), dynamic tiles (JOG-254), physics (JOG-255),
+// and a graphics PresentBackend — register via scene_set_hook; no-ops until then.
+// Scalar/SoA only on the hot path (no struct returns).
+
+import jog_engine.engine.world
+
+val SCENE_DEFAULT_MAP_W: i64 = 16
+val SCENE_DEFAULT_MAP_H: i64 = 16
+val SCENE_DEFAULT_CUBE_CAP: i64 = 64
+
+val SCENE_TILE_EMPTY: i64 = 0
+val SCENE_TILE_FLOOR: i64 = 1
+val SCENE_TILE_WALL: i64 = 2
+
+// Hook bitset — replaceable seams for sibling leaves.
+val SCENE_HOOK_EVENTS: i64 = 1
+val SCENE_HOOK_PHYSICS: i64 = 2
+val SCENE_HOOK_LEVEL: i64 = 4
+val SCENE_HOOK_GRAPHICS: i64 = 8
+
+struct Scene {
+    map_w: i64
+    map_h: i64
+    tiles: *byte
+    cube_cap: i64
+    cube_n: i64
+    cube_x: *byte
+    cube_y: *byte
+    cube_z: *byte
+    cube_kind: *byte
+    gen: i64
+    world: *World
+    hooks: i64
+    hook_events_ud: *byte
+    hook_physics_ud: *byte
+    hook_level_ud: *byte
+    hook_graphics_ud: *byte
+}
+
+fn scene_poke64(p: *byte, i: i64, v: i64) {
+    val off = i * 8
+    p[off] = v & 255
+    p[off + 1] = (v >> 8) & 255
+    p[off + 2] = (v >> 16) & 255
+    p[off + 3] = (v >> 24) & 255
+    p[off + 4] = (v >> 32) & 255
+    p[off + 5] = (v >> 40) & 255
+    p[off + 6] = (v >> 48) & 255
+    p[off + 7] = (v >> 56) & 255
+}
+
+fn scene_peek64(p: *byte, i: i64): i64 {
+    val off = i * 8
+    val b0 = p[off] & 255
+    val b1 = p[off + 1] & 255
+    val b2 = p[off + 2] & 255
+    val b3 = p[off + 3] & 255
+    val b4 = p[off + 4] & 255
+    val b5 = p[off + 5] & 255
+    val b6 = p[off + 6] & 255
+    val b7 = p[off + 7] & 255
+    return b0 + (b1 << 8) + (b2 << 16) + (b3 << 24) + (b4 << 32) + (b5 << 40) + (b6 << 48) + (b7 << 56)
+}
+
+fn scene_pokef(p: *byte, i: i64, v: f64) {
+    val milli = (v * 1.0 * 1000.0) as i64
+    scene_poke64(p, i, milli)
+}
+
+fn scene_peekf(p: *byte, i: i64): f64 {
+    val milli = scene_peek64(p, i)
+    return (milli as f64) * 1.0 / 1000.0
+}
+
+fn scene_empty(): Scene {
+    return Scene(
+        map_w: 0,
+        map_h: 0,
+        tiles: null,
+        cube_cap: 0,
+        cube_n: 0,
+        cube_x: null,
+        cube_y: null,
+        cube_z: null,
+        cube_kind: null,
+        gen: 0,
+        world: null,
+        hooks: 0,
+        hook_events_ud: null,
+        hook_physics_ud: null,
+        hook_level_ud: null,
+        hook_graphics_ud: null
+    )
+}
+
+fn scene_init(s: *Scene, map_w: i64, map_h: i64, cube_cap: i64): i64 {
+    var w = map_w
+    var h = map_h
+    var cap = cube_cap
+    if (w <= 0) {
+        w = SCENE_DEFAULT_MAP_W
+    }
+    if (h <= 0) {
+        h = SCENE_DEFAULT_MAP_H
+    }
+    if (cap <= 0) {
+        cap = SCENE_DEFAULT_CUBE_CAP
+    }
+    val cells = w * h
+    s.map_w = w
+    s.map_h = h
+    s.tiles = alloc(cells)
+    s.cube_cap = cap
+    s.cube_n = 0
+    s.cube_x = alloc(cap * 8)
+    s.cube_y = alloc(cap * 8)
+    s.cube_z = alloc(cap * 8)
+    s.cube_kind = alloc(cap * 8)
+    s.gen = 1
+    s.world = null
+    s.hooks = 0
+    s.hook_events_ud = null
+    s.hook_physics_ud = null
+    s.hook_level_ud = null
+    s.hook_graphics_ud = null
+    if (s.tiles == null || s.cube_x == null || s.cube_y == null || s.cube_z == null || s.cube_kind == null) {
+        return 0
+    }
+    var i: i64 = 0
+    while (i < cells) {
+        s.tiles[i] = SCENE_TILE_EMPTY
+        i = i + 1
+    }
+    i = 0
+    while (i < cap) {
+        scene_pokef(s.cube_x, i, 0.0)
+        scene_pokef(s.cube_y, i, 0.0)
+        scene_pokef(s.cube_z, i, 0.0)
+        scene_poke64(s.cube_kind, i, 0)
+        i = i + 1
+    }
+    return 1
+}
+
+fn scene_ok(s: *Scene): i64 {
+    if (s.tiles == null || s.cube_x == null) {
+        return 0
+    }
+    if (s.map_w <= 0 || s.map_h <= 0) {
+        return 0
+    }
+    return 1
+}
+
+fn scene_generation(s: *Scene): i64 {
+    return s.gen
+}
+
+fn scene_bump(s: *Scene) {
+    s.gen = s.gen + 1
+}
+
+fn scene_map_w(s: *Scene): i64 {
+    return s.map_w
+}
+
+fn scene_map_h(s: *Scene): i64 {
+    return s.map_h
+}
+
+fn scene_bind_world(s: *Scene, w: *World) {
+    s.world = w
+    scene_bump(s)
+}
+
+fn scene_world(s: *Scene): *World {
+    return s.world
+}
+
+fn scene_tile_index(s: *Scene, tx: i64, ty: i64): i64 {
+    if (tx < 0 || ty < 0 || tx >= s.map_w || ty >= s.map_h) {
+        return 0 - 1
+    }
+    return ty * s.map_w + tx
+}
+
+fn scene_set_tile(s: *Scene, tx: i64, ty: i64, tid: i64): i64 {
+    val idx = scene_tile_index(s, tx, ty)
+    if (idx < 0 || s.tiles == null) {
+        return 0
+    }
+    s.tiles[idx] = tid & 255
+    scene_bump(s)
+    return 1
+}
+
+fn scene_get_tile(s: *Scene, tx: i64, ty: i64): i64 {
+    val idx = scene_tile_index(s, tx, ty)
+    if (idx < 0 || s.tiles == null) {
+        return SCENE_TILE_WALL
+    }
+    return s.tiles[idx] & 255
+}
+
+fn scene_tile_solid(s: *Scene, tx: i64, ty: i64): i64 {
+    if (scene_get_tile(s, tx, ty) == SCENE_TILE_WALL) {
+        return 1
+    }
+    return 0
+}
+
+// Clear cells without freeing; bumps generation (editor/dynamic-level hook later).
+fn scene_clear_tiles(s: *Scene) {
+    if (s.tiles == null) {
+        return
+    }
+    val n = s.map_w * s.map_h
+    var i: i64 = 0
+    while (i < n) {
+        s.tiles[i] = SCENE_TILE_EMPTY
+        i = i + 1
+    }
+    scene_bump(s)
+}
+
+fn scene_clear_cubes(s: *Scene) {
+    s.cube_n = 0
+    scene_bump(s)
+}
+
+// Minimal bordered room — not Dust2; placeholder until JOG-254 dynamic level.
+fn scene_seed_room(s: *Scene): i64 {
+    if (scene_ok(s) == 0) {
+        return 0
+    }
+    var y: i64 = 0
+    while (y < s.map_h) {
+        var x: i64 = 0
+        while (x < s.map_w) {
+            var t = SCENE_TILE_FLOOR
+            if (x == 0 || y == 0 || x == s.map_w - 1 || y == s.map_h - 1) {
+                t = SCENE_TILE_WALL
+            }
+            s.tiles[y * s.map_w + x] = t
+            x = x + 1
+        }
+        y = y + 1
+    }
+    scene_bump(s)
+    return 1
+}
+
+fn scene_cube_count(s: *Scene): i64 {
+    return s.cube_n
+}
+
+fn scene_cube_cap(s: *Scene): i64 {
+    return s.cube_cap
+}
+
+// Returns cube index or -1 when full.
+fn scene_add_cube(s: *Scene, x: f64, y: f64, z: f64, kind: i64): i64 {
+    if (s.cube_x == null || s.cube_n >= s.cube_cap) {
+        return 0 - 1
+    }
+    val i = s.cube_n
+    scene_pokef(s.cube_x, i, x)
+    scene_pokef(s.cube_y, i, y)
+    scene_pokef(s.cube_z, i, z)
+    scene_poke64(s.cube_kind, i, kind)
+    s.cube_n = s.cube_n + 1
+    scene_bump(s)
+    return i
+}
+
+fn scene_cube_x(s: *Scene, i: i64): f64 {
+    if (i < 0 || i >= s.cube_n || s.cube_x == null) {
+        return 0.0
+    }
+    return scene_peekf(s.cube_x, i)
+}
+
+fn scene_cube_y(s: *Scene, i: i64): f64 {
+    if (i < 0 || i >= s.cube_n || s.cube_y == null) {
+        return 0.0
+    }
+    return scene_peekf(s.cube_y, i)
+}
+
+fn scene_cube_z(s: *Scene, i: i64): f64 {
+    if (i < 0 || i >= s.cube_n || s.cube_z == null) {
+        return 0.0
+    }
+    return scene_peekf(s.cube_z, i)
+}
+
+fn scene_cube_kind(s: *Scene, i: i64): i64 {
+    if (i < 0 || i >= s.cube_n || s.cube_kind == null) {
+        return 0
+    }
+    return scene_peek64(s.cube_kind, i)
+}
+
+fn scene_set_hook(s: *Scene, hook: i64, ud: *byte) {
+    s.hooks = s.hooks | hook
+    if (hook == SCENE_HOOK_EVENTS) {
+        s.hook_events_ud = ud
+    }
+    if (hook == SCENE_HOOK_PHYSICS) {
+        s.hook_physics_ud = ud
+    }
+    if (hook == SCENE_HOOK_LEVEL) {
+        s.hook_level_ud = ud
+    }
+    if (hook == SCENE_HOOK_GRAPHICS) {
+        s.hook_graphics_ud = ud
+    }
+    scene_bump(s)
+}
+
+fn scene_clear_hook(s: *Scene, hook: i64) {
+    s.hooks = s.hooks & (0 - 1 - hook)
+    if (hook == SCENE_HOOK_EVENTS) {
+        s.hook_events_ud = null
+    }
+    if (hook == SCENE_HOOK_PHYSICS) {
+        s.hook_physics_ud = null
+    }
+    if (hook == SCENE_HOOK_LEVEL) {
+        s.hook_level_ud = null
+    }
+    if (hook == SCENE_HOOK_GRAPHICS) {
+        s.hook_graphics_ud = null
+    }
+    scene_bump(s)
+}
+
+fn scene_has_hook(s: *Scene, hook: i64): i64 {
+    if ((s.hooks & hook) != 0) {
+        return 1
+    }
+    return 0
+}
+
+fn scene_hook_ud(s: *Scene, hook: i64): *byte {
+    if (hook == SCENE_HOOK_EVENTS) {
+        return s.hook_events_ud
+    }
+    if (hook == SCENE_HOOK_PHYSICS) {
+        return s.hook_physics_ud
+    }
+    if (hook == SCENE_HOOK_LEVEL) {
+        return s.hook_level_ud
+    }
+    if (hook == SCENE_HOOK_GRAPHICS) {
+        return s.hook_graphics_ud
+    }
+    return null
+}
+
+// Call sites for later leaves — no-ops while unbound (keeps demo compile-stable).
+fn scene_events_begin(s: *Scene) {
+    if (scene_has_hook(s, SCENE_HOOK_EVENTS) == 0) {
+        return
+    }
+}
+
+fn scene_events_end(s: *Scene) {
+    if (scene_has_hook(s, SCENE_HOOK_EVENTS) == 0) {
+        return
+    }
+}
+
+fn scene_physics_step(s: *Scene, dt: f64) {
+    if (scene_has_hook(s, SCENE_HOOK_PHYSICS) == 0) {
+        return
+    }
+}
+
+fn scene_level_rebuild(s: *Scene) {
+    if (scene_has_hook(s, SCENE_HOOK_LEVEL) == 0) {
+        return
+    }
+}
+
+fn scene_graphics_present(s: *Scene, dt: f64) {
+    if (scene_has_hook(s, SCENE_HOOK_GRAPHICS) == 0) {
+        return
+    }
+}

@@ -11,6 +11,7 @@ export engine.time
 export engine.core
 export engine.world
 export engine.app
+export engine.scene
 export engine.jobs
 export engine.assets
 export engine.msg
