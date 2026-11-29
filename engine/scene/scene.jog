@@ -1,10 +1,11 @@
 // Hybrid tile/cube scene ownership (JOG-252).
 // Owns the level host: tile grid + cube prop slots + optional World bind.
-// Later leaves plug events (JOG-253), dynamic tiles (JOG-254), physics (JOG-255),
-// and a graphics PresentBackend — register via scene_set_hook; no-ops until then.
+// Events (JOG-253) dispatch via engine.bus when SCENE_HOOK_EVENTS is set;
+// dynamic tiles (JOG-254), physics (JOG-255), graphics PresentBackend later.
 // Scalar/SoA only on the hot path (no struct returns).
 
 import jog_engine.engine.world
+import jog_engine.engine.bus
 
 val SCENE_DEFAULT_MAP_W: i64 = 16
 val SCENE_DEFAULT_MAP_H: i64 = 16
@@ -360,17 +361,27 @@ fn scene_hook_ud(s: *Scene, hook: i64): *byte {
     return null
 }
 
-// Call sites for later leaves — no-ops while unbound (keeps demo compile-stable).
+// Event-bus call sites — no-ops while SCENE_HOOK_EVENTS unbound.
+// ud is reserved for a custom EventBus; null uses the package default bus.
 fn scene_events_begin(s: *Scene) {
     if (scene_has_hook(s, SCENE_HOOK_EVENTS) == 0) {
         return
     }
+    bus_frame_begin(s.hook_events_ud)
+}
+
+fn scene_events_sim(s: *Scene) {
+    if (scene_has_hook(s, SCENE_HOOK_EVENTS) == 0) {
+        return
+    }
+    // SIM phase dispatch stays demo-owned (needs BusRunner); hook only gates.
 }
 
 fn scene_events_end(s: *Scene) {
     if (scene_has_hook(s, SCENE_HOOK_EVENTS) == 0) {
         return
     }
+    bus_frame_end(s.hook_events_ud)
 }
 
 fn scene_physics_step(s: *Scene, dt: f64) {

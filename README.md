@@ -12,8 +12,8 @@ Reusable CPU-3D packages for Jog (`module jog_engine`, `kind library`) plus a Wo
 
 ```
 JogEngine/
-  jog.mod                 # export math/time/core/world/app/scene/jobs/assets/msg/…
-  engine/math/ time/ core/ world/ app/ scene/ jobs/ assets/
+  jog.mod                 # export math/time/core/world/app/scene/bus/jobs/assets/msg/…
+  engine/math/ time/ core/ world/ app/ scene/ bus/ jobs/ assets/
   engine/msg/ collision/ render2d/ render3d/ audio/
   deps/jog_sdl-*.jogz     # packed JogSDL (gitignored; scripts/pack-deps.sh)
   examples/core_loop/     # Clock/System/PhaseQueue/World/App smoke
@@ -95,7 +95,7 @@ cd examples/hybrid_demo
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 ```
 
-Tile/cube level host via `engine.scene` (hooks for events/physics/dynamic level/graphics). Not Dust2.
+Tile/cube level host via `engine.scene` + replaceable `engine.bus` (INPUT→SIM→RENDER). Hooks for physics/dynamic level/graphics later. Not Dust2.
 
 
 ## Library check

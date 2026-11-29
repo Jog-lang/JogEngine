@@ -1,11 +1,12 @@
-// Hybrid demo shell (JOG-252): scene ownership for a tile/cube level host.
-// Runs app_frame phases; graphics/events/physics/level hooks stay unbound.
+// Hybrid demo shell: scene ownership + replaceable engine.bus (JOG-252/253).
+// Frame phases drive INPUT → SIM → RENDER bus dispatch; other hooks unbound.
 // Smoke: JOGENGINE_HYBRID_SMOKE=1
 import jog_sdl.sdl
 import jog_engine.engine.core
 import jog_engine.engine.world
 import jog_engine.engine.app
 import jog_engine.engine.scene
+import jog_engine.engine.bus
 import jog_engine.engine.jobs
 import jog_engine.engine.msg
 import jog_engine.engine.render3d
@@ -28,6 +29,11 @@ var poll_hits: i64 = 0
 var sim_hits: i64 = 0
 var present_hits: i64 = 0
 var platform_quit: i64 = 0
+var bus_quit: i64 = 0
+var bus_input_seen: i64 = 0
+var bus_sim_seen: i64 = 0
+var bus_render_seen: i64 = 0
+var smoke_key_pushed: i64 = 0
 
 fn wants_smoke(): i64 {
     val p = getenv(c"JOGENGINE_HYBRID_SMOKE")
@@ -53,11 +59,18 @@ fn *SdlPlatform.poll_events() {
         val kind = self.ev.kind()
         if (kind == EventTypeId.Quit || kind == EventTypeId.WindowCloseRequested) {
             self.quit = 1
+            bus_push_quit()
         }
         if (kind == EventTypeId.KeyDown) {
-            if (self.ev.scancode() == Scancode.Escape) {
+            val sc = self.ev.scancode()
+            bus_push_key(sc as i64, 1)
+            if (sc == Scancode.Escape) {
                 self.quit = 1
+                bus_push_quit()
             }
+        }
+        if (kind == EventTypeId.KeyUp) {
+            bus_push_key(self.ev.scancode() as i64, 0)
         }
     }
     platform_quit = self.quit
@@ -67,21 +80,51 @@ fn *SdlPlatform.should_quit(): i64 {
     return self.quit
 }
 
+// Light BusRunner — counts phase hits; honors BUS_EV_QUIT.
+struct DemoBusRunner {
+    tag: i64
+}
+
+fn *DemoBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, ud: *byte) {
+    if (phase == BUS_PHASE_INPUT) {
+        bus_input_seen = bus_input_seen + 1
+    }
+    if (phase == BUS_PHASE_SIM) {
+        bus_sim_seen = bus_sim_seen + 1
+    }
+    if (phase == BUS_PHASE_RENDER) {
+        bus_render_seen = bus_render_seen + 1
+    }
+    if (ty == BUS_EV_QUIT) {
+        bus_quit = 1
+    }
+}
+
 struct DemoRunner {
     tag: i64
 }
 
 fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
+    var bus_runner = DemoBusRunner(tag: 0)
     if (kind == KIND_POLL) {
         poll_hits = poll_hits + 1
         if (g_scene != null) {
             scene_events_begin(g_scene)
         }
+        // Smoke has no real key events — inject one INPUT sample per first poll.
+        if (smoke_key_pushed == 0) {
+            bus_push_key(Scancode.W as i64, 1)
+            smoke_key_pushed = 1
+        }
+        bus_dispatch(BUS_PHASE_INPUT, bus_runner as BusRunner)
         return
     }
     if (kind == KIND_SIM) {
         sim_hits = sim_hits + 1
         if (g_scene != null) {
+            scene_events_sim(g_scene)
+            bus_push_tick(sim_hits)
+            bus_dispatch(BUS_PHASE_SIM, bus_runner as BusRunner)
             scene_physics_step(g_scene, dt)
             scene_level_rebuild(g_scene)
         }
@@ -90,6 +133,9 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
     if (kind == KIND_PRESENT) {
         present_hits = present_hits + 1
         if (g_scene != null) {
+            // RENDER marker (custom code 1) — proves render-phase dispatch.
+            bus_push_custom(BUS_PHASE_RENDER, 1, present_hits, 0)
+            bus_dispatch(BUS_PHASE_RENDER, bus_runner as BusRunner)
             scene_graphics_present(g_scene, dt)
             scene_events_end(g_scene)
         }
@@ -145,6 +191,9 @@ fn main() {
     if (app_init(0.016) == 0) {
         panic("hybrid_demo app_init failed\n")
     }
+    if (bus_init() == 0) {
+        panic("hybrid_demo bus_init failed\n")
+    }
 
     var world = empty_world()
     if (world_init(&world, 64) == 0) {
@@ -168,7 +217,7 @@ fn main() {
     }
     world_set_transform3(&world, player, 2.5, 0.0, 2.5, 0.0, 0.0)
 
-    // Hook slots reserved — ud null until sibling leaves land.
+    // Events hook → default bus (ud null). Other hooks reserved for sibling leaves.
     scene_set_hook(&scene, SCENE_HOOK_EVENTS, null)
     scene_set_hook(&scene, SCENE_HOOK_PHYSICS, null)
     scene_set_hook(&scene, SCENE_HOOK_LEVEL, null)
@@ -208,18 +257,28 @@ fn main() {
     var platform = SdlPlatform(ev: make_event_buf(), quit: 0)
     var clock = core_timing_clock()
     var runner = DemoRunner(tag: 0)
+    // Prove replaceable EventBus seam (stock DefaultBus as EventBus).
+    var stock_bus = bus_default()
+    var event_bus = stock_bus as EventBus
+    event_bus.frame_begin()
     app_reset_counters()
+    bus_reset_dispatch_counts()
     poll_hits = 0
     sim_hits = 0
     present_hits = 0
+    bus_input_seen = 0
+    bus_sim_seen = 0
+    bus_render_seen = 0
+    bus_quit = 0
+    smoke_key_pushed = 0
 
-    print("hybrid_demo: 16x16 tiles + cubes; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
+    print("hybrid_demo: scene + bus INPUT/SIM/RENDER; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
 
     var frames: i64 = 0
     var running: i64 = 1
     while (running != 0) {
         val quit = app_frame(clock as Clock, platform as Platform, runner as SystemRunner, &world)
-        if (quit != 0 || platform_quit != 0) {
+        if (quit != 0 || platform_quit != 0 || bus_quit != 0) {
             running = 0
             break
         }
@@ -270,6 +329,21 @@ fn main() {
         }
         if (scene_has_hook(&scene, SCENE_HOOK_LEVEL) == 0) {
             panic("hybrid_demo level hook missing\n")
+        }
+        if (bus_input_seen < 1) {
+            panic("hybrid_demo bus INPUT empty\n")
+        }
+        if (bus_sim_seen < SMOKE_FRAMES) {
+            panic("hybrid_demo bus SIM short\n")
+        }
+        if (bus_render_seen < SMOKE_FRAMES) {
+            panic("hybrid_demo bus RENDER short\n")
+        }
+        if (bus_dispatch_count(BUS_PHASE_SIM) < SMOKE_FRAMES) {
+            panic("hybrid_demo bus_dispatch SIM short\n")
+        }
+        if (bus_dispatch_count(BUS_PHASE_RENDER) < SMOKE_FRAMES) {
+            panic("hybrid_demo bus_dispatch RENDER short\n")
         }
         print("hybrid_demo smoke ok\n")
     }

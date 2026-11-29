@@ -1,5 +1,5 @@
-# Hybrid tile/cube demo shell — scene ownership (JOG-252).
-# Not Dust2; hooks for events/physics/level/graphics land in later leaves.
+# Hybrid tile/cube demo shell — scene + replaceable event bus (JOG-252/253).
+# Not Dust2; physics/level/graphics hooks land in later leaves.
 module hybrid_demo
 version 0.1.0
 root main.jog
