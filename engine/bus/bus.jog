@@ -1,0 +1,266 @@
+// Replaceable frame-phased event bus (JOG-253).
+// Phases: INPUT → SIM → RENDER. Default ring + BusRunner dispatch.
+// Swap via EventBus iface (DefaultBus wraps package procs); no Dust2 types.
+// Chan/select later — frame ring until then (same interim as engine.msg).
+
+val BUS_PHASE_INPUT: i64 = 1
+val BUS_PHASE_SIM: i64 = 2
+val BUS_PHASE_RENDER: i64 = 3
+
+val BUS_EV_NONE: i64 = 0
+val BUS_EV_QUIT: i64 = 1
+val BUS_EV_KEY: i64 = 2
+val BUS_EV_TICK: i64 = 3
+val BUS_EV_CUSTOM: i64 = 100
+
+val BUS_CAP: i64 = 64
+// phase, ty, a, b, c, d — six i64 slots
+val BUS_STRIDE: i64 = 48
+
+var bus_buf: *byte = null
+var bus_head: i64 = 0
+var bus_tail: i64 = 0
+var bus_count: i64 = 0
+var bus_generation: i64 = 0
+var bus_dropped: i64 = 0
+var bus_ready: i64 = 0
+
+var bus_last_phase: i64 = 0
+var bus_last_type: i64 = 0
+var bus_last_a: i64 = 0
+var bus_last_b: i64 = 0
+var bus_last_c: i64 = 0
+var bus_last_d: i64 = 0
+
+var bus_disp_input: i64 = 0
+var bus_disp_sim: i64 = 0
+var bus_disp_render: i64 = 0
+
+// Hot-path handler: one event → demo/engine code (kind+ud via runner, like PhaseQueue).
+interface struct BusRunner {
+    fn on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, ud: *byte)
+}
+
+// Replaceable bus surface — demos may bind a custom impl; DefaultBus is the stock one.
+interface struct EventBus {
+    fn frame_begin()
+    fn push(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64): i64
+    fn dispatch(phase: i64, runner: BusRunner)
+    fn frame_end()
+}
+
+fn bus_poke64(p: *byte, off: i64, v: i64) {
+    p[off] = v & 255
+    p[off + 1] = (v >> 8) & 255
+    p[off + 2] = (v >> 16) & 255
+    p[off + 3] = (v >> 24) & 255
+    p[off + 4] = (v >> 32) & 255
+    p[off + 5] = (v >> 40) & 255
+    p[off + 6] = (v >> 48) & 255
+    p[off + 7] = (v >> 56) & 255
+}
+
+fn bus_peek64(p: *byte, off: i64): i64 {
+    val b0 = p[off] & 255
+    val b1 = p[off + 1] & 255
+    val b2 = p[off + 2] & 255
+    val b3 = p[off + 3] & 255
+    val b4 = p[off + 4] & 255
+    val b5 = p[off + 5] & 255
+    val b6 = p[off + 6] & 255
+    val b7 = p[off + 7] & 255
+    return b0 + (b1 << 8) + (b2 << 16) + (b3 << 24) + (b4 << 32) + (b5 << 40) + (b6 << 48) + (b7 << 56)
+}
+
+fn bus_init(): i64 {
+    if (bus_buf == null) {
+        bus_buf = alloc(BUS_CAP * BUS_STRIDE)
+        if (bus_buf == null) {
+            return 0
+        }
+    }
+    bus_head = 0
+    bus_tail = 0
+    bus_count = 0
+    bus_dropped = 0
+    bus_disp_input = 0
+    bus_disp_sim = 0
+    bus_disp_render = 0
+    bus_generation = bus_generation + 1
+    bus_ready = 1
+    return 1
+}
+
+fn bus_clear() {
+    bus_head = 0
+    bus_tail = 0
+    bus_count = 0
+}
+
+fn bus_generation_id(): i64 {
+    return bus_generation
+}
+
+fn bus_len(): i64 {
+    return bus_count
+}
+
+fn bus_dropped_count(): i64 {
+    return bus_dropped
+}
+
+fn bus_dispatch_count(phase: i64): i64 {
+    if (phase == BUS_PHASE_INPUT) {
+        return bus_disp_input
+    }
+    if (phase == BUS_PHASE_SIM) {
+        return bus_disp_sim
+    }
+    if (phase == BUS_PHASE_RENDER) {
+        return bus_disp_render
+    }
+    return 0
+}
+
+fn bus_reset_dispatch_counts() {
+    bus_disp_input = 0
+    bus_disp_sim = 0
+    bus_disp_render = 0
+}
+
+fn bus_push(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64): i64 {
+    if (bus_buf == null) {
+        if (bus_init() == 0) {
+            return 0
+        }
+    }
+    if (bus_count >= BUS_CAP) {
+        bus_head = bus_head + 1
+        if (bus_head >= BUS_CAP) {
+            bus_head = 0
+        }
+        bus_count = bus_count - 1
+        bus_dropped = bus_dropped + 1
+    }
+    val off = bus_tail * BUS_STRIDE
+    bus_poke64(bus_buf, off, phase)
+    bus_poke64(bus_buf, off + 8, ty)
+    bus_poke64(bus_buf, off + 16, a)
+    bus_poke64(bus_buf, off + 24, b)
+    bus_poke64(bus_buf, off + 32, c)
+    bus_poke64(bus_buf, off + 40, d)
+    bus_tail = bus_tail + 1
+    if (bus_tail >= BUS_CAP) {
+        bus_tail = 0
+    }
+    bus_count = bus_count + 1
+    return 1
+}
+
+fn bus_poll(): i64 {
+    if (bus_buf == null || bus_count <= 0) {
+        bus_last_phase = 0
+        bus_last_type = BUS_EV_NONE
+        return 0
+    }
+    val off = bus_head * BUS_STRIDE
+    bus_last_phase = bus_peek64(bus_buf, off)
+    bus_last_type = bus_peek64(bus_buf, off + 8)
+    bus_last_a = bus_peek64(bus_buf, off + 16)
+    bus_last_b = bus_peek64(bus_buf, off + 24)
+    bus_last_c = bus_peek64(bus_buf, off + 32)
+    bus_last_d = bus_peek64(bus_buf, off + 40)
+    bus_head = bus_head + 1
+    if (bus_head >= BUS_CAP) {
+        bus_head = 0
+    }
+    bus_count = bus_count - 1
+    return 1
+}
+
+fn bus_bump_dispatch(phase: i64) {
+    if (phase == BUS_PHASE_INPUT) {
+        bus_disp_input = bus_disp_input + 1
+    }
+    if (phase == BUS_PHASE_SIM) {
+        bus_disp_sim = bus_disp_sim + 1
+    }
+    if (phase == BUS_PHASE_RENDER) {
+        bus_disp_render = bus_disp_render + 1
+    }
+}
+
+// Drain matching phase events to runner; re-queue the rest (order preserved among survivors).
+fn bus_dispatch(phase: i64, runner: BusRunner) {
+    if (bus_ready == 0 || bus_buf == null) {
+        return
+    }
+    val n = bus_count
+    var i: i64 = 0
+    while (i < n) {
+        if (bus_poll() == 0) {
+            break
+        }
+        if (bus_last_phase == phase) {
+            runner.on_event(bus_last_phase, bus_last_type, bus_last_a, bus_last_b, bus_last_c, bus_last_d, null)
+            bus_bump_dispatch(phase)
+        } else {
+            bus_push(bus_last_phase, bus_last_type, bus_last_a, bus_last_b, bus_last_c, bus_last_d)
+        }
+        i = i + 1
+    }
+}
+
+// Scene hook helpers — ud reserved for custom EventBus state; null → package default.
+fn bus_frame_begin(ud: *byte) {
+    if (bus_ready == 0) {
+        bus_init()
+    }
+    // ud reserved for replaceable backends; default ignores it.
+}
+
+fn bus_frame_end(ud: *byte) {
+    // Drop undrained events at frame end so phases stay frame-local.
+    bus_clear()
+}
+
+fn bus_push_quit(): i64 {
+    return bus_push(BUS_PHASE_INPUT, BUS_EV_QUIT, 0, 0, 0, 0)
+}
+
+fn bus_push_key(scancode: i64, down: i64): i64 {
+    return bus_push(BUS_PHASE_INPUT, BUS_EV_KEY, scancode, down, 0, 0)
+}
+
+fn bus_push_tick(tick: i64): i64 {
+    return bus_push(BUS_PHASE_SIM, BUS_EV_TICK, tick, 0, 0, 0)
+}
+
+fn bus_push_custom(phase: i64, code: i64, a: i64, b: i64): i64 {
+    return bus_push(phase, BUS_EV_CUSTOM + code, a, b, 0, 0)
+}
+
+// Stock EventBus — demos cast to EventBus when they want the replaceable seam.
+struct DefaultBus {
+    tag: i64
+}
+
+fn *DefaultBus.frame_begin() {
+    bus_frame_begin(null)
+}
+
+fn *DefaultBus.push(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64): i64 {
+    return bus_push(phase, ty, a, b, c, d)
+}
+
+fn *DefaultBus.dispatch(phase: i64, runner: BusRunner) {
+    bus_dispatch(phase, runner)
+}
+
+fn *DefaultBus.frame_end() {
+    bus_frame_end(null)
+}
+
+fn bus_default(): DefaultBus {
+    return DefaultBus(tag: 0)
+}
