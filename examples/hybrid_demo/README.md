@@ -14,4 +14,4 @@ export LD_LIBRARY_PATH=../../prefix/lib64:../../prefix/lib:${LD_LIBRARY_PATH:-}
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 ```
 
-Expect `hybrid_demo smoke ok`. CPU PresentBackend DDA walls + soft cubes; relative mouse look (yaw + pitch, clamped) while map closed; M opens map (mouse unlock); left-click tiles to create/destroy walls — phys rebuilds live.
+Expect `hybrid_demo smoke ok`. CPU PresentBackend DDA walls + soft cubes; relative mouse look (mouse-right turns right; slight default look-down; pitch clamped) while map closed; M opens map (mouse unlock); left-click tiles to create/destroy walls — phys rebuilds live.

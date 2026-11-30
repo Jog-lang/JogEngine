@@ -53,6 +53,7 @@ var gfx_present_hits: i64 = 0
 var smoke_map_pushed: i64 = 0
 var smoke_click_pushed: i64 = 0
 var smoke_look_pushed: i64 = 0
+var smoke_mode: i64 = 0
 var mouse_lock: i64 = 0
 val MOUSE_BTN_LEFT: i64 = 1
 
@@ -107,7 +108,8 @@ fn *SdlPlatform.poll_events() {
         }
     }
     // Relative look while map closed (mouse lock on). Drain SDL relative delta → bus.
-    if (mapui_wants_mouse_lock() != 0) {
+    // Smoke drives look via bus only — ignore device deltas (grab flush would spin facing).
+    if (mapui_wants_mouse_lock() != 0 && smoke_mode == 0) {
         val mouse = GetRelativeMouseDelta()
         val dx = mouse.x as i64
         val dy = mouse.y as i64
@@ -365,6 +367,7 @@ fn smoke_physics_resolve(s: *Scene): i64 {
 
 fn main() {
     val smoke = wants_smoke()
+    smoke_mode = smoke
     jobs_set_serial(1)
     jobs_init_pool(1)
 
@@ -402,9 +405,12 @@ fn main() {
     if (look_init() == 0) {
         panic("hybrid_demo look_init failed\n")
     }
-    // Configurable look: yaw/pitch sens + pitch clamp (~±85).
+    // Configurable look: yaw/pitch sens + clamp; natural yaw (mouse right → turn right).
+    // Use -1.0 * k (neg f64 literals as args miscompile).
     look_set_sensitivity(0.003, 0.35)
-    look_set_pitch_limits(-85.0, 85.0)
+    look_set_pitch_limits(-1.0 * 85.0, 85.0)
+    look_set_invert_yaw(0)
+    look_set_default_pitch(-1.0 * 18.0)
     mapui_bind_toggle_key(Scancode.M as i64)
     // 16×16 map @ 5px → 80×80 panel fits in 160×100 fb.
     mapui_set_layout(8, 8, 5)
@@ -425,6 +431,8 @@ fn main() {
         panic("hybrid_demo nav_init failed\n")
     }
     nav_bind_keys(Scancode.W as i64, Scancode.A as i64, Scancode.S as i64, Scancode.D as i64)
+    // Slight look-down so the horizon sits above mid-screen.
+    look_apply_default_pitch()
     nav_bind_camera()
     nav_sync_world(&world, player)
 
@@ -509,6 +517,8 @@ fn main() {
     // FPS-style lock while map closed; unlock when M opens the overlay.
     mouse_lock = 1
     win.set_relative_mouse(true)
+    // Drop the relative-mode grab flush so the first frame does not yaw wildly.
+    GetRelativeMouseDelta()
 
     print("hybrid_demo: WASD + mouse look + PresentBackend CPU + M map; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
 
@@ -521,8 +531,30 @@ fn main() {
         }
         // Re-pose after resolve smoke (which may leave phys_out dirty).
         nav_set_pose(1.5, 2.5, 0.0 - 1.0, 0.0)
+        look_apply_default_pitch()
         nav_bind_camera()
         nav_sync_world(&world, player)
+        // Default pitch is slightly down (negative) and within clamp.
+        if (look_invert_yaw() != 0) {
+            panic("hybrid_demo yaw invert default\n")
+        }
+        val def_p = look_default_pitch_get()
+        val def_under = look_pitch_min_get() - def_p
+        if (def_under > 0.0) {
+            panic("hybrid_demo default pitch below min\n")
+        }
+        val def_over = def_p - look_pitch_max_get()
+        if (def_over > 0.0) {
+            panic("hybrid_demo default pitch above max\n")
+        }
+        // def_p should be negative (look down); sum with +|def| ≈ 0.
+        val def_sum = def_p + 18.0
+        if (def_sum > 1.0 || def_sum < -1.0) {
+            panic("hybrid_demo default pitch not ~-18\n")
+        }
+        if (look_pitch() != def_p) {
+            panic("hybrid_demo default pitch not applied\n")
+        }
     }
 
     var pix: []u8
@@ -678,7 +710,7 @@ fn main() {
         if (look_pitch() != look_pitch_min_get()) {
             panic("hybrid_demo look pitch not at min clamp\n")
         }
-        // Prove replaceable LookController seam (extra yaw).
+        // Prove replaceable LookController seam (extra yaw) + invert toggle.
         val dir_x_before = nav_dir_x_get()
         val dir_y_before = nav_dir_y_get()
         look_ctrl.on_mouse_move(10, 0)
@@ -688,6 +720,15 @@ fn main() {
         if (nav_dir_x_get() == dir_x_before && nav_dir_y_get() == dir_y_before) {
             panic("hybrid_demo look_ctrl yaw noop\n")
         }
+        val dir_x_nat = nav_dir_x_get()
+        val dir_y_nat = nav_dir_y_get()
+        // Invert should rotate the opposite way for the same +dx.
+        look_set_invert_yaw(1)
+        look_ctrl.on_mouse_move(10, 0)
+        if (nav_dir_x_get() == dir_x_nat && nav_dir_y_get() == dir_y_nat) {
+            panic("hybrid_demo yaw invert noop\n")
+        }
+        look_set_invert_yaw(0)
         // Prove replaceable nav / GraphicsBackend / PresentBackend seams.
         nav_ctrl.step(&scene, 0.0)
         gfx_backend.present(&scene, 0.0)
