@@ -1,5 +1,5 @@
-# Hybrid tile/cube demo shell — scene + bus + dynamic level (JOG-252/253/254).
-# Not Dust2; physics/graphics hooks land in later leaves.
+# Hybrid tile/cube demo shell — scene + bus + level + physics (JOG-252…255).
+# Not Dust2; graphics PresentBackend lands later.
 module hybrid_demo
 version 0.1.0
 root main.jog

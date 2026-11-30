@@ -1,5 +1,5 @@
-// Hybrid demo shell: scene + bus + dynamic level (JOG-252/253/254).
-// Frame phases drive INPUT → SIM → RENDER bus dispatch; level dirty flush on SIM.
+// Hybrid demo shell: scene + bus + level + tile physics (JOG-252…255).
+// Frame phases drive INPUT → SIM → RENDER bus dispatch; level dirty → phys rebuild.
 // Smoke: JOGENGINE_HYBRID_SMOKE=1
 import jog_sdl.sdl
 import jog_engine.engine.core
@@ -8,6 +8,7 @@ import jog_engine.engine.app
 import jog_engine.engine.scene
 import jog_engine.engine.bus
 import jog_engine.engine.level
+import jog_engine.engine.physics
 import jog_engine.engine.jobs
 import jog_engine.engine.msg
 import jog_engine.engine.render3d
@@ -36,6 +37,7 @@ var bus_sim_seen: i64 = 0
 var bus_render_seen: i64 = 0
 var smoke_key_pushed: i64 = 0
 var level_rebuild_hits: i64 = 0
+var phys_step_hits: i64 = 0
 
 fn wants_smoke(): i64 {
     val p = getenv(c"JOGENGINE_HYBRID_SMOKE")
@@ -102,13 +104,14 @@ fn *DemoBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, 
     }
 }
 
-// LevelRunner — counts dirty flushes (physics resolve lands in JOG-255).
+// LevelRunner — dirty flush rebuilds wall collision via engine.physics.
 struct DemoLevelRunner {
     tag: i64
 }
 
 fn *DemoLevelRunner.on_rebuild(s: *Scene, ud: *byte) {
     level_rebuild_hits = level_rebuild_hits + 1
+    phys_rebuild(s)
 }
 
 struct DemoRunner {
@@ -137,6 +140,10 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
             bus_push_tick(sim_hits)
             bus_dispatch(BUS_PHASE_SIM, bus_runner as BusRunner)
             scene_physics_step(g_scene, dt)
+            if (scene_has_hook(g_scene, SCENE_HOOK_PHYSICS) != 0) {
+                phys_step(g_scene, dt)
+                phys_step_hits = phys_step_hits + 1
+            }
             scene_level_rebuild(g_scene)
             var level_runner = DemoLevelRunner(tag: 0)
             level_rebuild(g_scene, level_runner as LevelRunner, null)
@@ -228,6 +235,51 @@ fn smoke_level_mutate(s: *Scene): i64 {
     return 1
 }
 
+// Smoke: resolve AABB against tiles + prove replaceable PhysicsBackend seam.
+fn smoke_physics_resolve(s: *Scene): i64 {
+    // Open floor at (2,2) — body fully inside the cell.
+    val body_w = 0.4
+    val body_h = 0.4
+    val open_x = 2.3
+    val open_y = 2.3
+    if (phys_aabb_blocked(s, open_x, open_y, body_w, body_h) != 0) {
+        return 0
+    }
+    // Step into border wall at x=0 → blocked on X.
+    if (phys_try_move_aabb(s, open_x, open_y, body_w, body_h, 0.0 - 2.0, 0.0) == 0) {
+        return 0
+    }
+    if (phys_out_blocked() == 0) {
+        return 0
+    }
+    // X should stay put; Y unchanged.
+    if (phys_out_pos_x() != open_x || phys_out_pos_y() != open_y) {
+        return 0
+    }
+    // Free move inside floor.
+    if (phys_try_move_aabb(s, open_x, open_y, body_w, body_h, 0.2, 0.1) != 0) {
+        return 0
+    }
+    if (phys_out_pos_x() != open_x + 0.2 || phys_out_pos_y() != open_y + 0.1) {
+        return 0
+    }
+    // Destroyed pillar at (5,5) must be walkable; created wall at (4,4) solid.
+    if (phys_aabb_blocked(s, 5.3, 5.3, body_w, body_h) != 0) {
+        return 0
+    }
+    if (phys_aabb_blocked(s, 4.3, 4.3, body_w, body_h) == 0) {
+        return 0
+    }
+    // Replaceable seam: stock TilePhysics as PhysicsBackend.
+    var stock = phys_default()
+    var backend = stock as PhysicsBackend
+    backend.rebuild(s)
+    if (phys_wall_count() < 1) {
+        return 0
+    }
+    return 1
+}
+
 fn main() {
     val smoke = wants_smoke()
     jobs_set_serial(1)
@@ -238,6 +290,9 @@ fn main() {
     }
     if (bus_init() == 0) {
         panic("hybrid_demo bus_init failed\n")
+    }
+    if (msg_init() == 0) {
+        panic("hybrid_demo msg_init failed\n")
     }
 
     var world = empty_world()
@@ -251,8 +306,15 @@ fn main() {
     }
     g_scene = &scene
     scene_bind_world(&scene, &world)
+    if (phys_init(PHYS_DEFAULT_TILE, 16, 16) == 0) {
+        panic("hybrid_demo phys_init failed\n")
+    }
     if (seed_hybrid_scene(&scene) == 0) {
         panic("hybrid_demo seed failed\n")
+    }
+    // Initial wall bake (sample map sync_applied → not dirty; rebuild explicitly).
+    if (phys_rebuild(&scene) == 0) {
+        panic("hybrid_demo phys_rebuild failed\n")
     }
 
     // Bind player-ish entity into the owned World (nav later).
@@ -262,7 +324,7 @@ fn main() {
     }
     world_set_transform3(&world, player, 2.5, 0.0, 2.5, 0.0, 0.0)
 
-    // Events hook → default bus (ud null). Other hooks reserved for sibling leaves.
+    // Events → bus; physics → TilePhysics; level → PhysLevelRunner path; graphics later.
     scene_set_hook(&scene, SCENE_HOOK_EVENTS, null)
     scene_set_hook(&scene, SCENE_HOOK_PHYSICS, null)
     scene_set_hook(&scene, SCENE_HOOK_LEVEL, null)
@@ -302,12 +364,16 @@ fn main() {
     var platform = SdlPlatform(ev: make_event_buf(), quit: 0)
     var clock = core_timing_clock()
     var runner = DemoRunner(tag: 0)
-    // Prove replaceable EventBus seam (stock DefaultBus as EventBus).
+    // Prove replaceable EventBus + PhysicsBackend seams.
     var stock_bus = bus_default()
     var event_bus = stock_bus as EventBus
     event_bus.frame_begin()
+    var stock_phys = phys_default()
+    var phys_backend = stock_phys as PhysicsBackend
+    phys_backend.step(&scene, 0.0)
     app_reset_counters()
     bus_reset_dispatch_counts()
+    phys_reset_stats()
     poll_hits = 0
     sim_hits = 0
     present_hits = 0
@@ -316,13 +382,18 @@ fn main() {
     bus_render_seen = 0
     bus_quit = 0
     smoke_key_pushed = 0
+    level_rebuild_hits = 0
+    phys_step_hits = 0
 
-    print("hybrid_demo: scene + bus + level; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
+    print("hybrid_demo: scene + bus + level + physics; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
 
     // Prove create/destroy before the frame loop (marks dirty → rebuild on first SIM).
     if (smoke != 0) {
         if (smoke_level_mutate(&scene) == 0) {
             panic("hybrid_demo level mutate failed\n")
+        }
+        if (smoke_physics_resolve(&scene) == 0) {
+            panic("hybrid_demo physics resolve failed\n")
         }
     }
 
@@ -378,6 +449,18 @@ fn main() {
         }
         if (level_rebuild_hits < 1) {
             panic("hybrid_demo level rebuild missing\n")
+        }
+        if (phys_rebuilds() < 1) {
+            panic("hybrid_demo phys rebuild missing\n")
+        }
+        if (phys_wall_count() < 1) {
+            panic("hybrid_demo phys walls empty\n")
+        }
+        if (phys_step_hits < SMOKE_FRAMES) {
+            panic("hybrid_demo phys step short\n")
+        }
+        if (phys_ok() == 0) {
+            panic("hybrid_demo phys not ready\n")
         }
         if (scene_cube_count(&scene) != 3) {
             panic("hybrid_demo cube count mismatch\n")
