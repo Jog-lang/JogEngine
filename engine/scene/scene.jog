@@ -1,7 +1,7 @@
 // Hybrid tile/cube scene ownership (JOG-252).
 // Owns the level host: tile grid + cube prop slots + optional World bind.
 // Events (JOG-253) dispatch via engine.bus when SCENE_HOOK_EVENTS is set;
-// dynamic tiles (JOG-254), physics (JOG-255), graphics PresentBackend later.
+// dynamic tiles via engine.level (JOG-254); physics (JOG-255); graphics later.
 // Scalar/SoA only on the hot path (no struct returns).
 
 import jog_engine.engine.world
@@ -212,7 +212,7 @@ fn scene_tile_solid(s: *Scene, tx: i64, ty: i64): i64 {
     return 0
 }
 
-// Clear cells without freeing; bumps generation (editor/dynamic-level hook later).
+// Clear cells without freeing; bumps generation.
 fn scene_clear_tiles(s: *Scene) {
     if (s.tiles == null) {
         return
@@ -231,7 +231,7 @@ fn scene_clear_cubes(s: *Scene) {
     scene_bump(s)
 }
 
-// Minimal bordered room — not Dust2; placeholder until JOG-254 dynamic level.
+// Minimal bordered room — prefer engine.level (level_seed_room / level_sample_map).
 fn scene_seed_room(s: *Scene): i64 {
     if (scene_ok(s) == 0) {
         return 0
@@ -390,6 +390,7 @@ fn scene_physics_step(s: *Scene, dt: f64) {
     }
 }
 
+// Level hook gate — demos call engine.level level_rebuild(s, runner, ud) for dirty flush.
 fn scene_level_rebuild(s: *Scene) {
     if (scene_has_hook(s, SCENE_HOOK_LEVEL) == 0) {
         return

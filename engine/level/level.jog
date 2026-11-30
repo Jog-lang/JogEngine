@@ -1,0 +1,269 @@
+// Dynamic tile level model (JOG-254).
+// Load / mutate / query tile walls over engine.scene. Replaceable; no Dust2.
+// SCENE_HOOK_LEVEL: dirty flush via LevelRunner (physics/editor later).
+// Scalar APIs only (no struct returns on the hot path).
+
+import jog_engine.engine.scene
+
+// Tile ids — keep in sync with SCENE_TILE_* (literals: top-level val can't alias cross-pkg).
+val LEVEL_TILE_EMPTY: i64 = 0
+val LEVEL_TILE_FLOOR: i64 = 1
+val LEVEL_TILE_WALL: i64 = 2
+
+// Applied-generation tracking — physics/editor rebuild when scene.gen moves.
+var level_applied_gen: i64 = 0
+var level_dirty_flag: i64 = 0
+var level_create_count: i64 = 0
+var level_destroy_count: i64 = 0
+
+// Optional rebuild callback (kind+ud), same shape as BusRunner / SystemRunner.
+interface struct LevelRunner {
+    fn on_rebuild(s: *Scene, ud: *byte)
+}
+
+fn level_reset_stats() {
+    level_create_count = 0
+    level_destroy_count = 0
+}
+
+fn level_creates(): i64 {
+    return level_create_count
+}
+
+fn level_destroys(): i64 {
+    return level_destroy_count
+}
+
+fn level_dirty(): i64 {
+    return level_dirty_flag
+}
+
+fn level_applied(): i64 {
+    return level_applied_gen
+}
+
+fn level_mark_dirty(s: *Scene) {
+    level_dirty_flag = 1
+    // scene_set_tile already bumps gen; bulk paths call scene_bump themselves.
+    if (s == null) {
+        return
+    }
+}
+
+fn level_clear_dirty() {
+    level_dirty_flag = 0
+}
+
+fn level_sync_applied(s: *Scene) {
+    if (s == null) {
+        return
+    }
+    level_applied_gen = scene_generation(s)
+    level_dirty_flag = 0
+}
+
+fn level_needs_rebuild(s: *Scene): i64 {
+    if (s == null) {
+        return 0
+    }
+    if (level_dirty_flag != 0) {
+        return 1
+    }
+    if (scene_generation(s) != level_applied_gen) {
+        return 1
+    }
+    return 0
+}
+
+fn level_in_bounds(s: *Scene, tx: i64, ty: i64): i64 {
+    if (s == null) {
+        return 0
+    }
+    if (tx < 0 || ty < 0 || tx >= scene_map_w(s) || ty >= scene_map_h(s)) {
+        return 0
+    }
+    return 1
+}
+
+fn level_get(s: *Scene, tx: i64, ty: i64): i64 {
+    return scene_get_tile(s, tx, ty)
+}
+
+fn level_solid(s: *Scene, tx: i64, ty: i64): i64 {
+    return scene_tile_solid(s, tx, ty)
+}
+
+fn level_set(s: *Scene, tx: i64, ty: i64, tid: i64): i64 {
+    if (scene_set_tile(s, tx, ty, tid) == 0) {
+        return 0
+    }
+    level_dirty_flag = 1
+    return 1
+}
+
+// Create a wall cell. Returns 1 if a wall was placed, 0 if already wall / OOB.
+fn level_create_wall(s: *Scene, tx: i64, ty: i64): i64 {
+    if (level_in_bounds(s, tx, ty) == 0) {
+        return 0
+    }
+    if (scene_get_tile(s, tx, ty) == LEVEL_TILE_WALL) {
+        return 0
+    }
+    if (scene_set_tile(s, tx, ty, LEVEL_TILE_WALL) == 0) {
+        return 0
+    }
+    level_create_count = level_create_count + 1
+    level_dirty_flag = 1
+    return 1
+}
+
+// Destroy a wall → floor passage. Returns 1 if a wall was removed.
+fn level_destroy_wall(s: *Scene, tx: i64, ty: i64): i64 {
+    if (level_in_bounds(s, tx, ty) == 0) {
+        return 0
+    }
+    if (scene_get_tile(s, tx, ty) != LEVEL_TILE_WALL) {
+        return 0
+    }
+    if (scene_set_tile(s, tx, ty, LEVEL_TILE_FLOOR) == 0) {
+        return 0
+    }
+    level_destroy_count = level_destroy_count + 1
+    level_dirty_flag = 1
+    return 1
+}
+
+fn level_fill_rect(s: *Scene, x0: i64, y0: i64, x1: i64, y1: i64, tid: i64): i64 {
+    if (scene_ok(s) == 0) {
+        return 0
+    }
+    var y = y0
+    while (y <= y1) {
+        var x = x0
+        while (x <= x1) {
+            if (level_in_bounds(s, x, y) != 0) {
+                scene_set_tile(s, x, y, tid)
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    level_dirty_flag = 1
+    return 1
+}
+
+fn level_clear(s: *Scene) {
+    scene_clear_tiles(s)
+    level_dirty_flag = 1
+}
+
+fn level_wall_count(s: *Scene): i64 {
+    if (scene_ok(s) == 0) {
+        return 0
+    }
+    val w = scene_map_w(s)
+    val h = scene_map_h(s)
+    var n: i64 = 0
+    var y: i64 = 0
+    while (y < h) {
+        var x: i64 = 0
+        while (x < w) {
+            if (scene_get_tile(s, x, y) == LEVEL_TILE_WALL) {
+                n = n + 1
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    return n
+}
+
+// Bulk load from a row-major byte grid (one tile id per cell). Dims must match Scene.
+fn level_load(s: *Scene, cells: *byte, w: i64, h: i64): i64 {
+    if (scene_ok(s) == 0 || cells == null) {
+        return 0
+    }
+    if (w != scene_map_w(s) || h != scene_map_h(s)) {
+        return 0
+    }
+    var i: i64 = 0
+    val n = w * h
+    while (i < n) {
+        val tid = cells[i] & 255
+        val tx = i - (i / w) * w
+        val ty = i / w
+        scene_set_tile(s, tx, ty, tid)
+        i = i + 1
+    }
+    level_dirty_flag = 1
+    return 1
+}
+
+// Bordered room — generic placeholder (same shape as former scene_seed_room).
+fn level_seed_room(s: *Scene): i64 {
+    if (scene_ok(s) == 0) {
+        return 0
+    }
+    val w = scene_map_w(s)
+    val h = scene_map_h(s)
+    var y: i64 = 0
+    while (y < h) {
+        var x: i64 = 0
+        while (x < w) {
+            var t = LEVEL_TILE_FLOOR
+            if (x == 0 || y == 0 || x == w - 1 || y == h - 1) {
+                t = LEVEL_TILE_WALL
+            }
+            scene_set_tile(s, x, y, t)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    level_dirty_flag = 1
+    return 1
+}
+
+// Small sample arena for hybrid_demo: bordered room + two pillars + a niche wall.
+// Not Dust2 — replaceable content; demos may load their own grids via level_load.
+fn level_sample_map(s: *Scene): i64 {
+    if (level_seed_room(s) == 0) {
+        return 0
+    }
+    // Interior pillars
+    if (level_create_wall(s, 5, 5) == 0) {
+        return 0
+    }
+    if (level_create_wall(s, 10, 8) == 0) {
+        return 0
+    }
+    // Short wall segment (editor/physics hook bait)
+    if (level_fill_rect(s, 7, 3, 9, 3, LEVEL_TILE_WALL) == 0) {
+        return 0
+    }
+    level_sync_applied(s)
+    return 1
+}
+
+// Flush dirty level into SCENE_HOOK_LEVEL runner (no-op when unbound / clean).
+fn level_rebuild(s: *Scene, runner: LevelRunner, ud: *byte) {
+    if (s == null) {
+        return
+    }
+    if (scene_has_hook(s, SCENE_HOOK_LEVEL) == 0) {
+        return
+    }
+    if (level_needs_rebuild(s) == 0) {
+        return
+    }
+    runner.on_rebuild(s, ud)
+    level_sync_applied(s)
+}
+
+// Convenience: rebuild with a no-op runner (marks applied; for smoke without custom host).
+struct LevelNopRunner {
+    tag: i64
+}
+
+fn *LevelNopRunner.on_rebuild(s: *Scene, ud: *byte) {
+    // Intentionally empty — proves the hook path; physics fills this in JOG-255.
+}

@@ -1,6 +1,6 @@
 # hybrid_demo
 
-Tile/cube scene ownership shell plus replaceable `engine.bus` (INPUT → SIM → RENDER). Not Dust2.
+Tile/cube scene ownership shell plus replaceable `engine.bus` (INPUT → SIM → RENDER) and dynamic `engine.level` tile walls. Not Dust2.
 
 ```bash
 export JOG=~/.local/bin/jog-v2
@@ -11,4 +11,4 @@ export LD_LIBRARY_PATH=../../prefix/lib64:../../prefix/lib:${LD_LIBRARY_PATH:-}
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 ```
 
-Expect `hybrid_demo smoke ok`. Hooks: events wired to `engine.bus`; physics / dynamic level / graphics reserved.
+Expect `hybrid_demo smoke ok`. Hooks: events → `engine.bus`; level dirty flush → `LevelRunner`; physics / graphics reserved.
