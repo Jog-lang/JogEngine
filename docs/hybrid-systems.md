@@ -9,9 +9,11 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) |
 | Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS |
 
-Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns).
+Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`) with `*_` free fns as the demo API. Prefer `object` over `var g: Struct` (one-quad global + missing fieldOffset — Friction).
 
-**Std helpers (JOG-265):** LE pick/poke goes through `std.bytes` (`write_u32_le` / `read_u64_le`, …); capped file loads use `std.io.read_into`. Milli-unit `pokef`/`peekf` wrappers stay engine-local until IEEE f64 bitcast lands. Prefer `std.math` / `std.os` over demo-local abs/min/env externs.
+**Std helpers (JOG-265):** LE pick/poke goes through `std.bytes` (`write_u32_le` / `read_u64_le`, …); capped file loads use `std.io.read_into`. Milli-unit `pokef`/`peekf` wrappers stay engine-local (`MILLI_SCALE`) until IEEE f64 bitcast lands. Prefer `std.math` / `std.os` over demo-local abs/min/env externs.
+
+**Go-style reshape (JOG-266):** `engine.assets` → `texture.jog` / `assets.jog` / `mesh.jog`; `engine.collision` → `collision.jog` + `collision3.jog`; `engine.render3d` → `render3d.jog` + `softmesh.jog` + `mesh_draw.jog` (+ `gpu_present.jog`). Named `ARGB_OPAQUE` / `MILLI_SCALE`. Replaceable iface seams unchanged.
 
 ---
 
@@ -104,7 +106,7 @@ flowchart LR
   end
   subgraph move [Nav]
     WASD[nav_step WASD]
-    Pose[nav_x/y dir plane pitch]
+    Pose[object Nav pose]
   end
   MapClick --> LevelAPI
   LevelAPI -->|dirty + gen bump| Tiles
@@ -130,7 +132,7 @@ flowchart LR
 flowchart TB
   Cam[r3d camera from nav/look]
   Hook{SCENE_HOOK_GRAPHICS?}
-  View{gfx_view}
+  View{Gfx.view}
   DDA[gfx_dda_walls level_solid]
   Cubes[soft-mesh scene cubes]
   Tiles2D[gfx_draw_tiles_2d full frame]
@@ -185,7 +187,7 @@ stateDiagram-v2
 
 | Input | Effect |
 |---|---|
-| Mouse right (`+dx`) | Turn right (positive yaw) unless `look_yaw_invert=1` |
+| Mouse right (`+dx`) | Turn right (positive yaw) unless `Look.yaw_invert=1` |
 | Mouse up (`−dy`, SDL Y-down) | Look up (positive pitch) |
 | Mouse down (`+dy`) | Look down |
 | Default pitch | Slight look-down (`−LOOK_DEFAULT_PITCH_MAG`, applied via `*-1.0`) |

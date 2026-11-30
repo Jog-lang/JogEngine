@@ -34,18 +34,21 @@ val GFX_BACKEND_VULKAN: i64 = 1
 val GFX_VIEW_3D: i64 = 1
 val GFX_VIEW_2D: i64 = 2
 
-var gfx_fb: *byte = null
-var gfx_fb_w: i64 = 0
-var gfx_fb_h: i64 = 0
-var gfx_ready: i64 = 0
-var gfx_backend_kind: i64 = 0
-var gfx_view: i64 = 1
-var gfx_present_count: i64 = 0
-var gfx_cubes_drawn: i64 = 0
-var gfx_walls_drawn: i64 = 0
-var gfx_dda_cols: i64 = 0
-var gfx_2d_tiles: i64 = 0
-var gfx_depth: *byte = null
+// Package singleton soft FB + present counters (JOG-266).
+object Gfx {
+    fb: *byte
+    fb_w: i64
+    fb_h: i64
+    ready: i64
+    backend_kind: i64
+    view: i64
+    present_count: i64
+    cubes_drawn: i64
+    walls_drawn: i64
+    dda_cols: i64
+    tiles_2d: i64
+    depth: *byte
+}
 
 // Present seam: begin/end + 2D/3D draws (iface method indices fixed in JogCompiler).
 interface struct PresentBackend {
@@ -70,107 +73,107 @@ fn gfx_init(fb_w: i64, fb_h: i64): i64 {
     if (h < 16) {
         h = GFX_DEFAULT_FB_H
     }
-    gfx_fb = alloc(w * h * 4)
-    if (gfx_fb == null) {
+    Gfx.fb = alloc(w * h * 4)
+    if (Gfx.fb == null) {
         return 0
     }
-    gfx_depth = alloc(w * 4)
-    if (gfx_depth == null) {
+    Gfx.depth = alloc(w * 4)
+    if (Gfx.depth == null) {
         return 0
     }
-    gfx_fb_w = w
-    gfx_fb_h = h
+    Gfx.fb_w = w
+    Gfx.fb_h = h
     r3d_softmesh_init_checker()
-    r3d_bind_depth(gfx_depth, w)
-    gfx_backend_kind = GFX_BACKEND_CPU
-    gfx_view = GFX_VIEW_3D
+    r3d_bind_depth(Gfx.depth, w)
+    Gfx.backend_kind = GFX_BACKEND_CPU
+    Gfx.view = GFX_VIEW_3D
     r3d_set_present_backend(PRESENT_CPU)
-    gfx_present_count = 0
-    gfx_cubes_drawn = 0
-    gfx_walls_drawn = 0
-    gfx_dda_cols = 0
-    gfx_2d_tiles = 0
-    gfx_ready = 1
+    Gfx.present_count = 0
+    Gfx.cubes_drawn = 0
+    Gfx.walls_drawn = 0
+    Gfx.dda_cols = 0
+    Gfx.tiles_2d = 0
+    Gfx.ready = 1
     return 1
 }
 
 fn gfx_ok(): i64 {
-    return gfx_ready
+    return Gfx.ready
 }
 
 fn gfx_fb_ptr(): *byte {
-    return gfx_fb
+    return Gfx.fb
 }
 
 fn gfx_fb_width(): i64 {
-    return gfx_fb_w
+    return Gfx.fb_w
 }
 
 fn gfx_fb_height(): i64 {
-    return gfx_fb_h
+    return Gfx.fb_h
 }
 
 fn gfx_presents(): i64 {
-    return gfx_present_count
+    return Gfx.present_count
 }
 
 fn gfx_cubes(): i64 {
-    return gfx_cubes_drawn
+    return Gfx.cubes_drawn
 }
 
 fn gfx_walls(): i64 {
-    return gfx_walls_drawn
+    return Gfx.walls_drawn
 }
 
 fn gfx_dda_columns(): i64 {
-    return gfx_dda_cols
+    return Gfx.dda_cols
 }
 
 fn gfx_tiles_2d(): i64 {
-    return gfx_2d_tiles
+    return Gfx.tiles_2d
 }
 
 fn gfx_backend_id(): i64 {
-    return gfx_backend_kind
+    return Gfx.backend_kind
 }
 
 fn gfx_view_mode(): i64 {
-    return gfx_view
+    return Gfx.view
 }
 
 // Select CPU vs Vulkan-shaped stub (both currently soft-draw via gfx_dispatch).
 fn gfx_set_backend(kind: i64) {
     if (kind == GFX_BACKEND_VULKAN) {
-        gfx_backend_kind = GFX_BACKEND_VULKAN
+        Gfx.backend_kind = GFX_BACKEND_VULKAN
         r3d_set_present_backend(PRESENT_VULKAN)
         return
     }
-    gfx_backend_kind = GFX_BACKEND_CPU
+    Gfx.backend_kind = GFX_BACKEND_CPU
     r3d_set_present_backend(PRESENT_CPU)
 }
 
 // GFX_VIEW_2D full-frame tiles vs GFX_VIEW_3D DDA+cubes (default).
 fn gfx_set_view(mode: i64) {
     if (mode == GFX_VIEW_2D) {
-        gfx_view = GFX_VIEW_2D
+        Gfx.view = GFX_VIEW_2D
         return
     }
-    gfx_view = GFX_VIEW_3D
+    Gfx.view = GFX_VIEW_3D
 }
 
 fn gfx_reset_stats() {
-    gfx_present_count = 0
-    gfx_cubes_drawn = 0
-    gfx_walls_drawn = 0
-    gfx_dda_cols = 0
-    gfx_2d_tiles = 0
+    Gfx.present_count = 0
+    Gfx.cubes_drawn = 0
+    Gfx.walls_drawn = 0
+    Gfx.dda_cols = 0
+    Gfx.tiles_2d = 0
 }
 
 fn gfx_put_px(x: i64, y: i64, argb: i64) {
-    if (gfx_fb == null || x < 0 || y < 0 || x >= gfx_fb_w || y >= gfx_fb_h) {
+    if (Gfx.fb == null || x < 0 || y < 0 || x >= Gfx.fb_w || y >= Gfx.fb_h) {
         return
     }
-    bytes.write_u32_le(gfx_fb, (y * gfx_fb_w + x) * 4, argb)
+    bytes.write_u32_le(Gfx.fb, (y * Gfx.fb_w + x) * 4, argb)
 }
 
 fn gfx_fill_rect(x: i64, y: i64, w: i64, h: i64, argb: i64) {
@@ -186,23 +189,23 @@ fn gfx_fill_rect(x: i64, y: i64, w: i64, h: i64, argb: i64) {
 }
 
 fn gfx_clear_fb(argb: i64) {
-    if (gfx_fb == null) {
+    if (Gfx.fb == null) {
         return
     }
-    val n = gfx_fb_w * gfx_fb_h
+    val n = Gfx.fb_w * Gfx.fb_h
     var i: i64 = 0
     while (i < n) {
-        bytes.write_u32_le(gfx_fb, i * 4, argb)
+        bytes.write_u32_le(Gfx.fb, i * 4, argb)
         i = i + 1
     }
 }
 
 fn gfx_clear_depth() {
-    if (gfx_depth == null) {
+    if (Gfx.depth == null) {
         return
     }
     var x: i64 = 0
-    while (x < gfx_fb_w) {
+    while (x < Gfx.fb_w) {
         r3d_depth_put_col(x, 1000000)
         x = x + 1
     }
@@ -237,7 +240,7 @@ fn gfx_cam_pitch(): f64 {
 
 // Column DDA against level_solid using bound r3d camera (pitch shifts horizon).
 fn gfx_dda_walls(s: *Scene) {
-    if (s == null || scene_ok(s) == 0 || gfx_fb == null) {
+    if (s == null || scene_ok(s) == 0 || Gfx.fb == null) {
         return
     }
     gfx_dda_walls_cam(s, r3d_cam_x(), r3d_cam_y())
@@ -249,8 +252,8 @@ fn gfx_dda_walls_cam(s: *Scene, cam_x: f64, cam_y: f64) {
     val plx = gfx_cam_plane_x()
     val ply = gfx_cam_plane_y()
     val pitch = gfx_cam_pitch()
-    val fb_w = gfx_fb_w
-    val fb_h = gfx_fb_h
+    val fb_w = Gfx.fb_w
+    val fb_h = Gfx.fb_h
     val fb_wf = fb_w as f64
     val fb_hf = fb_h as f64
     val horizon = fb_hf / 2.0 + pitch
@@ -348,8 +351,8 @@ fn gfx_dda_walls_cam(s: *Scene, cam_x: f64, cam_y: f64) {
         cols = cols + 1
         x = x + 1
     }
-    gfx_dda_cols = gfx_dda_cols + cols
-    gfx_walls_drawn = gfx_walls_drawn + cols
+    Gfx.dda_cols = Gfx.dda_cols + cols
+    Gfx.walls_drawn = Gfx.walls_drawn + cols
 }
 
 fn gfx_draw_scene_cubes(s: *Scene) {
@@ -361,14 +364,14 @@ fn gfx_draw_scene_cubes(s: *Scene) {
     while (i < n) {
         val cx = scene_cube_x(s, i)
         val cz = scene_cube_z(s, i)
-        r3d_softmesh_draw_at(gfx_fb, gfx_fb_w, gfx_fb_h, cx, cz, GFX_CUBE_HALF, 0.35)
+        r3d_softmesh_draw_at(Gfx.fb, Gfx.fb_w, Gfx.fb_h, cx, cz, GFX_CUBE_HALF, 0.35)
         i = i + 1
     }
-    gfx_cubes_drawn = gfx_cubes_drawn + n
+    Gfx.cubes_drawn = Gfx.cubes_drawn + n
 }
 
 fn gfx_draw_tiles_2d(s: *Scene) {
-    if (s == null || scene_ok(s) == 0 || gfx_fb == null) {
+    if (s == null || scene_ok(s) == 0 || Gfx.fb == null) {
         return
     }
     val mw = scene_map_w(s)
@@ -376,8 +379,8 @@ fn gfx_draw_tiles_2d(s: *Scene) {
     if (mw < 1 || mh < 1) {
         return
     }
-    var cell_w = gfx_fb_w / mw
-    var cell_h = gfx_fb_h / mh
+    var cell_w = Gfx.fb_w / mw
+    var cell_h = Gfx.fb_h / mh
     if (cell_w < 1) {
         cell_w = 1
     }
@@ -409,7 +412,7 @@ fn gfx_draw_tiles_2d(s: *Scene) {
     if (px >= 0 && py >= 0 && px < mw && py < mh) {
         gfx_fill_rect(px * cell_w + cell_w / 4, py * cell_h + cell_h / 4, cell_w / 2, cell_h / 2, 4294956800)
     }
-    gfx_2d_tiles = gfx_2d_tiles + drawn
+    Gfx.tiles_2d = Gfx.tiles_2d + drawn
 }
 
 // Free helpers mirror PresentBackend begin/end for non-iface call sites.
@@ -418,7 +421,7 @@ fn gfx_begin_frame(s: *Scene, dt: f64) {
 }
 
 fn gfx_end_frame(s: *Scene, dt: f64) {
-    gfx_present_count = gfx_present_count + 1
+    Gfx.present_count = Gfx.present_count + 1
 }
 
 struct CpuPresent {
@@ -475,19 +478,19 @@ fn gfx_vulkan_present(): VulkanPresent {
 
 // View-dispatch without iface cast (preferred hot path for hybrid_demo).
 fn gfx_dispatch_present(s: *Scene, dt: f64) {
-    if (gfx_view == GFX_VIEW_2D) {
+    if (Gfx.view == GFX_VIEW_2D) {
         gfx_draw_tiles_2d(s)
     } else {
         gfx_clear_depth()
         gfx_dda_walls(s)
         gfx_draw_scene_cubes(s)
     }
-    gfx_present_count = gfx_present_count + 1
+    Gfx.present_count = Gfx.present_count + 1
 }
 
 // Gated by SCENE_HOOK_GRAPHICS; then gfx_dispatch_present.
 fn gfx_present(s: *Scene, dt: f64) {
-    if (gfx_ready == 0 || s == null) {
+    if (Gfx.ready == 0 || s == null) {
         return
     }
     if (scene_has_hook(s, SCENE_HOOK_GRAPHICS) == 0) {
