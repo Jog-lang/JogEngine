@@ -3,6 +3,8 @@
 
 import std.bytes
 
+val MILLI_SCALE: f64 = 1000.0
+
 val WORLD_DEFAULT_CAP: i64 = 256
 
 struct World {
@@ -29,7 +31,7 @@ fn world_peek64(p: *byte, i: i64): i64 {
 }
 
 fn world_pokef(p: *byte, i: i64, v: f64) {
-    val milli = (v * 1.0 * 1000.0) as i64
+    val milli = (v * MILLI_SCALE) as i64
     if (milli < 0) {
         world_poke64(p, i, 0)
         return
@@ -39,7 +41,7 @@ fn world_pokef(p: *byte, i: i64, v: f64) {
 
 fn world_peekf(p: *byte, i: i64): f64 {
     val milli = world_peek64(p, i)
-    return (milli as f64) * 1.0 / 1000.0
+    return (milli as f64) / MILLI_SCALE
 }
 
 fn world_init(w: *World, cap: i64): i64 {

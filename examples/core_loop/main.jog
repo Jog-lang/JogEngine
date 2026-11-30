@@ -6,11 +6,8 @@ import jog_engine.engine.world
 import jog_engine.engine.app
 import jog_engine.engine.msg
 import jog_engine.engine.jobs
+import std.os
 
-extern {
-    fn getenv(name: *byte): *byte
-    fn strcmp(a: *byte, b: *byte): i32
-}
 
 val KIND_POLL: i64 = 1
 val KIND_SIM: i64 = 2
@@ -23,14 +20,11 @@ var present_hits: i64 = 0
 var entity_id: i64 = -1
 
 fn wants_smoke(): i64 {
-    val p = getenv(c"JOGENGINE_CORE_SMOKE")
-    if (p == null) {
+    val (v, ok) = os.env("JOGENGINE_CORE_SMOKE")
+    if (!ok) {
         return 0
     }
-    if (strcmp(p, c"1") == 0) {
-        return 1
-    }
-    if (strcmp(p, c"true") == 0) {
+    if (v == "1" || v == "true") {
         return 1
     }
     return 0

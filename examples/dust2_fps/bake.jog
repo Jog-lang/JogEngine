@@ -2,6 +2,8 @@
 import std.bytes
 import std.math
 import jog_engine.engine.assets
+
+val MILLI_SCALE: f64 = 1000.0
 import jog_engine.engine.collision
 
 val BAKE_CELL: f64 = 2.0
@@ -35,7 +37,7 @@ fn bake_peek64(p: *byte, i: i64): i64 {
 }
 
 fn bake_pokef(p: *byte, i: i64, v: f64) {
-    var milli = (v * 1.0 * 1000.0) as i64
+    var milli = (v * MILLI_SCALE) as i64
     if (milli < 0) {
         milli = 0
     }
@@ -43,7 +45,7 @@ fn bake_pokef(p: *byte, i: i64, v: f64) {
 }
 
 fn bake_peekf(p: *byte, i: i64): f64 {
-    return (bake_peek64(p, i) as f64) * 1.0 / 1000.0
+    return (bake_peek64(p, i) as f64) / MILLI_SCALE
 }
 
 fn bake_compute_bounds() {

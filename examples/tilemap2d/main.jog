@@ -12,6 +12,7 @@ import jog_engine.engine.render2d
 
 val WIN_W: i32 = 640
 val WIN_H: i32 = 400
+val ARGB_OPAQUE: i64 = 4278190080
 val FB_W: i64 = 640
 val FB_H: i64 = 400
 val FB_W32: i32 = 640
@@ -78,7 +79,7 @@ fn bake_atlas(pixels: *byte) {
                     c = 4282335161
                 }
                 if (tid == 2 && (x == 0 || y == 0 || x == tw - 1 || y == th - 1)) {
-                    c = 4278190080
+                    c = ARGB_OPAQUE
                 }
                 if (tid == 3 && x >= 4 && x < 12 && y >= 4 && y < 12) {
                     c = 4294956800

@@ -14,6 +14,8 @@
 // only on the hot path (no struct returns). JOG-253…259 leave hooks.
 
 import std.bytes
+
+val MILLI_SCALE: f64 = 1000.0
 import jog_engine.engine.world
 import jog_engine.engine.bus
 
@@ -60,13 +62,13 @@ fn scene_peek64(p: *byte, i: i64): i64 {
 }
 
 fn scene_pokef(p: *byte, i: i64, v: f64) {
-    val milli = (v * 1.0 * 1000.0) as i64
+    val milli = (v * MILLI_SCALE) as i64
     scene_poke64(p, i, milli)
 }
 
 fn scene_peekf(p: *byte, i: i64): f64 {
     val milli = scene_peek64(p, i)
-    return (milli as f64) * 1.0 / 1000.0
+    return (milli as f64) / MILLI_SCALE
 }
 
 // Zeroed host (null buffers). Prefer scene_init for a usable map.

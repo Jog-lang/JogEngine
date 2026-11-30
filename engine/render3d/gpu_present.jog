@@ -374,12 +374,12 @@ fn r3d_gpu_upload_meshbin(path: *byte): i64 {
 }
 
 fn r3d_gpu_write_mvp() {
-    val eye_x = r3d_cam_pos_x
-    val eye_y = r3d_cam_pos_y
+    val eye_x = R3dCam.pos_x
+    val eye_y = R3dCam.pos_y
     val eye_z = r3d_eye_z
-    val dir_x = r3d_cam_dir_x
-    val dir_y = r3d_cam_dir_y
-    val pitch = r3d_cam_pitch
+    val dir_x = R3dCam.dir_x
+    val dir_y = R3dCam.dir_y
+    val pitch = R3dCam.pitch
     val aspect = 16.0 / 9.0
 
     // Simple FPS look + perspective. World: z-up. Forward in XY with pitch on Z.

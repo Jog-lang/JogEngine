@@ -1,0 +1,447 @@
+// engine.assets — OBJ mesh SoA (pos + UV + normals + triangle indices).
+// Milli-unit storage (same pattern as engine.collision). Hot path: scalar getters.
+// Caps sized for dust2 cooked mesh without exhausting jogrt's 4 MiB bump.
+
+import std.bytes
+
+val MILLI_SCALE: f64 = 1000.0
+
+val MESH_VERT_CAP: i64 = 12000
+val MESH_TRI_CAP: i64 = 10000
+val MESH_FILE_CAP: i64 = 1572864
+
+// Package singleton mesh SoA + parse scratch (JOG-266).
+object Mesh {
+    n_verts: i64
+    n_tris: i64
+    vx: *byte
+    vy: *byte
+    vz: *byte
+    vu: *byte
+    vv: *byte
+    nx: *byte
+    ny: *byte
+    nz: *byte
+    i0: *byte
+    i1: *byte
+    i2: *byte
+    parse_f: f64
+    parse_i: i64
+}
+
+fn mesh_poke64(p: *byte, i: i64, v: i64) {
+    bytes.write_u64_le(p, i * 8, v)
+}
+
+fn mesh_peek64(p: *byte, i: i64): i64 {
+    return bytes.read_u64_le(p, i * 8)
+}
+
+fn mesh_pokef(p: *byte, i: i64, v: f64) {
+    // Non-negative milli only — cook meshes into +octant (see dust2 cook).
+    var milli = (v * MILLI_SCALE) as i64
+    if (milli < 0) {
+        milli = 0
+    }
+    mesh_poke64(p, i, milli)
+}
+
+fn mesh_peekf(p: *byte, i: i64): f64 {
+    val milli = mesh_peek64(p, i)
+    return (milli as f64) / MILLI_SCALE
+}
+
+fn mesh_pokef_signed(p: *byte, i: i64, v: f64) {
+    // Signed milli for normals in [-1,1] (and similar).
+    val milli = (v * MILLI_SCALE) as i64
+    mesh_poke64(p, i, milli)
+}
+
+fn mesh_ensure_bufs(): i64 {
+    if (Mesh.vx != null) {
+        return 1
+    }
+    Mesh.vx = alloc(MESH_VERT_CAP * 8)
+    Mesh.vy = alloc(MESH_VERT_CAP * 8)
+    Mesh.vz = alloc(MESH_VERT_CAP * 8)
+    Mesh.vu = alloc(MESH_VERT_CAP * 8)
+    Mesh.vv = alloc(MESH_VERT_CAP * 8)
+    Mesh.nx = alloc(MESH_VERT_CAP * 8)
+    Mesh.ny = alloc(MESH_VERT_CAP * 8)
+    Mesh.nz = alloc(MESH_VERT_CAP * 8)
+    Mesh.i0 = alloc(MESH_TRI_CAP * 8)
+    Mesh.i1 = alloc(MESH_TRI_CAP * 8)
+    Mesh.i2 = alloc(MESH_TRI_CAP * 8)
+    if (Mesh.vx == null || Mesh.vy == null || Mesh.vz == null || Mesh.vu == null || Mesh.vv == null || Mesh.nx == null || Mesh.ny == null || Mesh.nz == null || Mesh.i0 == null || Mesh.i1 == null || Mesh.i2 == null) {
+        return 0
+    }
+    return 1
+}
+
+fn mesh_vert_count(): i64 {
+    return Mesh.n_verts
+}
+
+fn mesh_tri_count(): i64 {
+    return Mesh.n_tris
+}
+
+fn mesh_get_vx(i: i64): f64 {
+    return mesh_peekf(Mesh.vx, i)
+}
+
+fn mesh_get_vy(i: i64): f64 {
+    return mesh_peekf(Mesh.vy, i)
+}
+
+fn mesh_get_vz(i: i64): f64 {
+    return mesh_peekf(Mesh.vz, i)
+}
+
+fn mesh_get_vu(i: i64): f64 {
+    return mesh_peekf(Mesh.vu, i)
+}
+
+fn mesh_get_vv(i: i64): f64 {
+    return mesh_peekf(Mesh.vv, i)
+}
+
+fn mesh_get_nx(i: i64): f64 {
+    return mesh_peekf(Mesh.nx, i)
+}
+
+fn mesh_get_ny(i: i64): f64 {
+    return mesh_peekf(Mesh.ny, i)
+}
+
+fn mesh_get_nz(i: i64): f64 {
+    return mesh_peekf(Mesh.nz, i)
+}
+
+fn mesh_get_i0(t: i64): i64 {
+    return mesh_peek64(Mesh.i0, t)
+}
+
+fn mesh_get_i1(t: i64): i64 {
+    return mesh_peek64(Mesh.i1, t)
+}
+
+fn mesh_get_i2(t: i64): i64 {
+    return mesh_peek64(Mesh.i2, t)
+}
+
+fn mesh_is_ws(b: i64): i64 {
+    if (b == 32 || b == 9 || b == 10 || b == 13) {
+        return 1
+    }
+    return 0
+}
+
+fn mesh_skip_ws(buf: *byte, n: i64, start: i64): i64 {
+    var i = start
+    while (i < n) {
+        if (mesh_is_ws(buf[i]) == 0) {
+            return i
+        }
+        i = i + 1
+    }
+    return i
+}
+
+// Parse decimal float into mesh_parse_f; returns next index or -1.
+fn mesh_read_f64(buf: *byte, n: i64, start: i64): i64 {
+    var i = mesh_skip_ws(buf, n, start)
+    if (i >= n) {
+        return 0 - 1
+    }
+    var sign = 1.0
+    if (buf[i] == 45) {
+        sign = 0.0 - 1.0
+        i = i + 1
+    } else {
+        if (buf[i] == 43) {
+            i = i + 1
+        }
+    }
+    var int_part: f64 = 0.0
+    var digits = 0
+    while (i < n) {
+        val b = buf[i]
+        if (b < 48 || b > 57) {
+            break
+        }
+        int_part = int_part * 10.0 + ((b - 48) as f64)
+        digits = digits + 1
+        i = i + 1
+    }
+    var frac: f64 = 0.0
+    var place: f64 = 0.1
+    if (i < n && buf[i] == 46) {
+        i = i + 1
+        while (i < n) {
+            val b = buf[i]
+            if (b < 48 || b > 57) {
+                break
+            }
+            frac = frac + ((b - 48) as f64) * place
+            place = place * 0.1
+            digits = digits + 1
+            i = i + 1
+        }
+    }
+    if (digits == 0) {
+        return 0 - 1
+    }
+    var exp_sign = 1
+    var exp_v: i64 = 0
+    if (i < n && (buf[i] == 101 || buf[i] == 69)) {
+        i = i + 1
+        if (i < n && buf[i] == 45) {
+            exp_sign = 0 - 1
+            i = i + 1
+        } else {
+            if (i < n && buf[i] == 43) {
+                i = i + 1
+            }
+        }
+        var ed = 0
+        while (i < n) {
+            val b = buf[i]
+            if (b < 48 || b > 57) {
+                break
+            }
+            exp_v = exp_v * 10 + (b - 48)
+            ed = ed + 1
+            i = i + 1
+        }
+        if (ed == 0) {
+            return 0 - 1
+        }
+    }
+    var v = sign * (int_part + frac)
+    if (exp_v != 0) {
+        var e = exp_v * exp_sign
+        while (e > 0) {
+            v = v * 10.0
+            e = e - 1
+        }
+        while (e < 0) {
+            v = v / 10.0
+            e = e + 1
+        }
+    }
+    Mesh.parse_f = v
+    return i
+}
+
+// Parse signed int into mesh_parse_i; returns next index or -1.
+fn mesh_read_i64(buf: *byte, n: i64, start: i64): i64 {
+    var i = mesh_skip_ws(buf, n, start)
+    if (i >= n) {
+        return 0 - 1
+    }
+    var sign: i64 = 1
+    if (buf[i] == 45) {
+        sign = 0 - 1
+        i = i + 1
+    } else {
+        if (buf[i] == 43) {
+            i = i + 1
+        }
+    }
+    var v: i64 = 0
+    var digits = 0
+    while (i < n) {
+        val b = buf[i]
+        if (b < 48 || b > 57) {
+            break
+        }
+        v = v * 10 + (b - 48)
+        digits = digits + 1
+        i = i + 1
+    }
+    if (digits == 0) {
+        return 0 - 1
+    }
+    Mesh.parse_i = v * sign
+    return i
+}
+
+// Skip OBJ face corner after reading position index ( /vt /vn ).
+fn mesh_skip_face_rest(buf: *byte, n: i64, start: i64): i64 {
+    var i = start
+    while (i < n) {
+        val b = buf[i]
+        if (mesh_is_ws(b) != 0) {
+            return i
+        }
+        i = i + 1
+    }
+    return i
+}
+
+fn mesh_line_is(buf: *byte, n: i64, i: i64, c0: i64): i64 {
+    if (i >= n) {
+        return 0
+    }
+    if ((buf[i] & 255) != c0) {
+        return 0
+    }
+    return 1
+}
+
+// Load Wavefront OBJ (v + optional vt/vn + triangulated f). Returns 0 on success.
+// Cooked dust2 emits parallel v/vt/vn with f i/i/i — UV/normal SoA filled in file order.
+// Old position-only OBJs keep default UV (0,0) and normal (0,0,1).
+fn mesh_load_obj(path: *byte): i64 {
+    if (mesh_ensure_bufs() == 0) {
+        return 0 - 10
+    }
+    val raw = alloc(MESH_FILE_CAP)
+    if (raw == null) {
+        return 0 - 11
+    }
+    val n = tex_load_file(path, raw, MESH_FILE_CAP)
+    if (n <= 0) {
+        return 0 - 12
+    }
+    Mesh.n_verts = 0
+    Mesh.n_tris = 0
+    var n_uv: i64 = 0
+    var n_n: i64 = 0
+    var i: i64 = 0
+    while (i < n) {
+        // Start of line
+        if (i > 0 && raw[i - 1] != 10 && i != 0) {
+            // continue scanning for newline handled below
+        }
+        val c0 = raw[i] & 255
+        if (c0 == 118 && i + 1 < n && (raw[i + 1] & 255) == 116 && i + 2 < n && mesh_is_ws(raw[i + 2]) != 0) {
+            // "vt "
+            var j = mesh_read_f64(raw, n, i + 2)
+            if (j < 0) {
+                return 0 - 24
+            }
+            val u = Mesh.parse_f
+            j = mesh_read_f64(raw, n, j)
+            if (j < 0) {
+                return 0 - 25
+            }
+            val vv = Mesh.parse_f
+            if (n_uv >= MESH_VERT_CAP) {
+                return 0 - 26
+            }
+            mesh_pokef(Mesh.vu, n_uv, u)
+            mesh_pokef(Mesh.vv, n_uv, vv)
+            n_uv = n_uv + 1
+            i = j
+        } else {
+            if (c0 == 118 && i + 1 < n && (raw[i + 1] & 255) == 110 && i + 2 < n && mesh_is_ws(raw[i + 2]) != 0) {
+                // "vn "
+                var j = mesh_read_f64(raw, n, i + 2)
+                if (j < 0) {
+                    return 0 - 27
+                }
+                val nx = Mesh.parse_f
+                j = mesh_read_f64(raw, n, j)
+                if (j < 0) {
+                    return 0 - 28
+                }
+                val ny = Mesh.parse_f
+                j = mesh_read_f64(raw, n, j)
+                if (j < 0) {
+                    return 0 - 29
+                }
+                val nz = Mesh.parse_f
+                if (n_n >= MESH_VERT_CAP) {
+                    return 0 - 35
+                }
+                mesh_pokef_signed(Mesh.nx, n_n, nx)
+                mesh_pokef_signed(Mesh.ny, n_n, ny)
+                mesh_pokef_signed(Mesh.nz, n_n, nz)
+                n_n = n_n + 1
+                i = j
+            } else {
+                if (c0 == 118 && i + 1 < n && mesh_is_ws(raw[i + 1]) != 0) {
+                    // "v "
+                    var j = mesh_read_f64(raw, n, i + 1)
+                    if (j < 0) {
+                        return 0 - 20
+                    }
+                    val x = Mesh.parse_f
+                    j = mesh_read_f64(raw, n, j)
+                    if (j < 0) {
+                        return 0 - 21
+                    }
+                    val y = Mesh.parse_f
+                    j = mesh_read_f64(raw, n, j)
+                    if (j < 0) {
+                        return 0 - 22
+                    }
+                    val z = Mesh.parse_f
+                    if (Mesh.n_verts >= MESH_VERT_CAP) {
+                        return 0 - 23
+                    }
+                    mesh_pokef(Mesh.vx, Mesh.n_verts, x)
+                    mesh_pokef(Mesh.vy, Mesh.n_verts, y)
+                    mesh_pokef(Mesh.vz, Mesh.n_verts, z)
+                    // Defaults if file has no vt/vn (old OBJs).
+                    mesh_pokef(Mesh.vu, Mesh.n_verts, 0.0)
+                    mesh_pokef(Mesh.vv, Mesh.n_verts, 0.0)
+                    mesh_pokef_signed(Mesh.nx, Mesh.n_verts, 0.0)
+                    mesh_pokef_signed(Mesh.ny, Mesh.n_verts, 0.0)
+                    mesh_pokef_signed(Mesh.nz, Mesh.n_verts, 1.0)
+                    Mesh.n_verts = Mesh.n_verts + 1
+                    i = j
+                } else {
+                    if (c0 == 102 && i + 1 < n && mesh_is_ws(raw[i + 1]) != 0) {
+                        // "f " — expect 3 corners (cooked tris); position index only
+                        // (cooked f i/i/i shares the same index for UV/normal).
+                        var j = i + 1
+                        j = mesh_read_i64(raw, n, j)
+                        if (j < 0) {
+                            return 0 - 30
+                        }
+                        var a = Mesh.parse_i
+                        j = mesh_skip_face_rest(raw, n, j)
+                        j = mesh_read_i64(raw, n, j)
+                        if (j < 0) {
+                            return 0 - 31
+                        }
+                        var b = Mesh.parse_i
+                        j = mesh_skip_face_rest(raw, n, j)
+                        j = mesh_read_i64(raw, n, j)
+                        if (j < 0) {
+                            return 0 - 32
+                        }
+                        var c = Mesh.parse_i
+                        j = mesh_skip_face_rest(raw, n, j)
+                        // OBJ is 1-based
+                        a = a - 1
+                        b = b - 1
+                        c = c - 1
+                        if (a < 0 || b < 0 || c < 0 || a >= Mesh.n_verts || b >= Mesh.n_verts || c >= Mesh.n_verts) {
+                            return 0 - 33
+                        }
+                        if (Mesh.n_tris >= MESH_TRI_CAP) {
+                            return 0 - 34
+                        }
+                        mesh_poke64(Mesh.i0, Mesh.n_tris, a)
+                        mesh_poke64(Mesh.i1, Mesh.n_tris, b)
+                        mesh_poke64(Mesh.i2, Mesh.n_tris, c)
+                        Mesh.n_tris = Mesh.n_tris + 1
+                        i = j
+                    }
+                }
+            }
+        }
+        // Advance to next line
+        while (i < n && raw[i] != 10) {
+            i = i + 1
+        }
+        if (i < n) {
+            i = i + 1
+        }
+    }
+    return 0
+}
