@@ -1,6 +1,6 @@
-// Hybrid demo: scene + bus + level + physics + WASD + soft 3D + M map click-edit (JOG-252…258).
-// INPUT KEY/MOUSE → nav / mapui; map tile click → create/destroy wall + live phys rebuild.
-// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD hit + M map + click edit).
+// Hybrid demo: scene + bus + level + physics + WASD + PresentBackend CPU + M map (JOG-252…259).
+// INPUT KEY/MOUSE → nav / mapui; PRESENT → interchangeable PresentBackend (CPU DDA / 2D).
+// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD + map click-edit + DDA present).
 import jog_sdl.sdl
 import jog_engine.engine.core
 import jog_engine.engine.world
@@ -432,7 +432,8 @@ fn main() {
         panic("hybrid_demo create_streaming_texture failed\n")
     }
 
-    r3d_set_present_backend(PRESENT_CPU)
+    gfx_set_backend(GFX_BACKEND_CPU)
+    gfx_set_view(GFX_VIEW_3D)
 
     var platform = SdlPlatform(ev: make_event_buf(), quit: 0)
     var clock = core_timing_clock()
@@ -472,7 +473,7 @@ fn main() {
     mouse_lock = 1
     win.set_relative_mouse(true)
 
-    print("hybrid_demo: WASD + soft 3D + M map click-edit; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
+    print("hybrid_demo: WASD + PresentBackend CPU + M map; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
 
     if (smoke != 0) {
         if (smoke_level_mutate(&scene) == 0) {
@@ -510,7 +511,7 @@ fn main() {
             mouse_lock = want_lock
         }
 
-        // Soft 3D (+ map overlay) fb → window.
+        // PresentBackend fb (+ map overlay) → window.
         if (gfx_fb_ptr() != null) {
             tex.update(pix)
             ren.set_draw_color(color(28, 32, 40, 255))
@@ -621,9 +622,14 @@ fn main() {
         if (nav_ok() == 0) {
             panic("hybrid_demo nav not ready\n")
         }
-        // Prove replaceable nav/gfx seams were exercised.
+        // Prove replaceable nav / GraphicsBackend / PresentBackend seams.
         nav_ctrl.step(&scene, 0.0)
         gfx_backend.present(&scene, 0.0)
+        gfx_begin_frame(&scene, 0.0)
+        var stock_cpu = gfx_cpu_present()
+        var present_backend = stock_cpu as PresentBackend
+        present_backend.present_3d(&scene, 0.0)
+        gfx_end_frame(&scene, 0.0)
         if (gfx_present_hits < SMOKE_FRAMES) {
             panic("hybrid_demo gfx present short\n")
         }
@@ -636,6 +642,32 @@ fn main() {
         if (gfx_walls() < 1) {
             panic("hybrid_demo gfx walls missing\n")
         }
+        if (gfx_dda_columns() < 1) {
+            panic("hybrid_demo DDA columns missing\n")
+        }
+        if (gfx_backend_id() != GFX_BACKEND_CPU) {
+            panic("hybrid_demo backend not CPU\n")
+        }
+        if (gfx_view_mode() != GFX_VIEW_3D) {
+            panic("hybrid_demo view not 3D\n")
+        }
+        // 2D view path smoke, then restore 3D.
+        gfx_set_view(GFX_VIEW_2D)
+        gfx_present(&scene, 0.0)
+        if (gfx_tiles_2d() < 1) {
+            panic("hybrid_demo 2D tiles missing\n")
+        }
+        gfx_set_view(GFX_VIEW_3D)
+        // Vulkan-shaped stub selectable (still draws CPU until GPU binds).
+        gfx_set_backend(GFX_BACKEND_VULKAN)
+        var vk = gfx_vulkan_present()
+        var vk_pb = vk as PresentBackend
+        vk_pb.present_3d(&scene, 0.0)
+        gfx_end_frame(&scene, 0.0)
+        if (gfx_backend_id() != GFX_BACKEND_VULKAN) {
+            panic("hybrid_demo vulkan backend id\n")
+        }
+        gfx_set_backend(GFX_BACKEND_CPU)
         if (gfx_ok() == 0) {
             panic("hybrid_demo gfx not ready\n")
         }

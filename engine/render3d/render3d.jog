@@ -47,6 +47,26 @@ fn r3d_cam_y(): f64 {
     return r3d_cam_pos_y
 }
 
+fn r3d_cam_dir_x_get(): f64 {
+    return r3d_cam_dir_x
+}
+
+fn r3d_cam_dir_y_get(): f64 {
+    return r3d_cam_dir_y
+}
+
+fn r3d_cam_plane_x_get(): f64 {
+    return r3d_cam_plane_x
+}
+
+fn r3d_cam_plane_y_get(): f64 {
+    return r3d_cam_plane_y
+}
+
+fn r3d_cam_pitch_get(): f64 {
+    return r3d_cam_pitch
+}
+
 fn r3d_bind_depth(buf: *byte, fb_w: i64) {
     r3d_depth_buf = buf
     r3d_depth_fb_w = fb_w
