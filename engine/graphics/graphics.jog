@@ -1,7 +1,14 @@
 // Interchangeable PresentBackend (JOG-259).
-// View split: 2D (top-down tiles) vs 3D (CPU DDA walls + soft-mesh props).
-// CPU path first; VulkanPresent is a shape stub (no driver). No Dust2.
-// Gated by SCENE_HOOK_GRAPHICS at the demo call site. Scalar APIs only.
+// Package: engine.graphics — soft ARGB present for the hybrid scene.
+//
+// Views: GFX_VIEW_3D = CPU DDA walls (level_solid) + soft-mesh scene cubes;
+//        GFX_VIEW_2D = full-frame top-down tiles (not the mapui corner overlay).
+// Camera comes from engine.render3d (nav/look bind). Own fb + per-column depth.
+// Hot path: gfx_present → gfx_dispatch_present (free fns; avoid per-frame iface cast).
+// Replaceable seams: PresentBackend (2 methods only — Friction with MapUiController),
+//   GraphicsBackend.present, SoftGraphics stock. VulkanPresent is shape-compatible
+//   but still draws CPU until a real GPU path binds. Gated by SCENE_HOOK_GRAPHICS.
+// Scalar APIs only. No Dust2.
 //
 // PresentBackend is intentionally 2 methods (present_2d / present_3d).
 // Extra iface methods alongside MapUiController currently corrupt phase
@@ -42,11 +49,13 @@ var gfx_dda_cols: i64 = 0
 var gfx_2d_tiles: i64 = 0
 var gfx_depth: *byte = null
 
+// Two-method present seam only (see package header Friction note).
 interface struct PresentBackend {
     fn present_2d(s: *Scene, dt: f64)
     fn present_3d(s: *Scene, dt: f64)
 }
 
+// Single-entry present that honors gfx_view (stock SoftGraphics → gfx_present).
 interface struct GraphicsBackend {
     fn present(s: *Scene, dt: f64)
 }
@@ -58,6 +67,7 @@ fn gfx_abs(v: f64): f64 {
     return v
 }
 
+// Alloc ARGB fb + depth; bind soft-mesh checker + r3d depth. Defaults if dims tiny.
 fn gfx_init(fb_w: i64, fb_h: i64): i64 {
     var w = fb_w
     var h = fb_h
@@ -135,6 +145,7 @@ fn gfx_view_mode(): i64 {
     return gfx_view
 }
 
+// Select CPU vs Vulkan-shaped stub (both currently soft-draw via gfx_dispatch).
 fn gfx_set_backend(kind: i64) {
     if (kind == GFX_BACKEND_VULKAN) {
         gfx_backend_kind = GFX_BACKEND_VULKAN
@@ -145,6 +156,7 @@ fn gfx_set_backend(kind: i64) {
     r3d_set_present_backend(PRESENT_CPU)
 }
 
+// GFX_VIEW_2D full-frame tiles vs GFX_VIEW_3D DDA+cubes (default).
 fn gfx_set_view(mode: i64) {
     if (mode == GFX_VIEW_2D) {
         gfx_view = GFX_VIEW_2D
@@ -238,6 +250,7 @@ fn gfx_cam_pitch(): f64 {
     return r3d_cam_pitch_get()
 }
 
+// Column DDA against level_solid using bound r3d camera (pitch shifts horizon).
 fn gfx_dda_walls(s: *Scene) {
     if (s == null || scene_ok(s) == 0 || gfx_fb == null) {
         return
@@ -414,6 +427,7 @@ fn gfx_draw_tiles_2d(s: *Scene) {
     gfx_2d_tiles = gfx_2d_tiles + drawn
 }
 
+// Free helpers (not PresentBackend methods) — clear depth / bump present count.
 fn gfx_begin_frame(s: *Scene, dt: f64) {
     gfx_clear_depth()
 }
@@ -458,6 +472,7 @@ fn gfx_vulkan_present(): VulkanPresent {
     return VulkanPresent(tag: 1)
 }
 
+// View-dispatch without iface cast (preferred hot path for hybrid_demo).
 fn gfx_dispatch_present(s: *Scene, dt: f64) {
     if (gfx_view == GFX_VIEW_2D) {
         gfx_draw_tiles_2d(s)
@@ -469,6 +484,7 @@ fn gfx_dispatch_present(s: *Scene, dt: f64) {
     gfx_present_count = gfx_present_count + 1
 }
 
+// Gated by SCENE_HOOK_GRAPHICS; then gfx_dispatch_present.
 fn gfx_present(s: *Scene, dt: f64) {
     if (gfx_ready == 0 || s == null) {
         return

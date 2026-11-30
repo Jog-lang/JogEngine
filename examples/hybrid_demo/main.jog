@@ -1,6 +1,12 @@
-// Hybrid demo: scene + bus + level + physics + WASD + mouse look + PresentBackend + M map (JOG-252…260).
-// INPUT KEY/MOUSE → nav / look / mapui; PRESENT → interchangeable PresentBackend (CPU DDA / 2D).
-// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD + look clamp + map click-edit + DDA present).
+// Hybrid demo: scene + bus + level + physics + WASD + mouse look + PresentBackend + M map (JOG-252…261).
+// Proof shell for the hybrid 2D/3D stack (not Dust2). Wires replaceable seams with stock impls.
+//
+// Frame (via engine.app PhaseQueue):
+//   POLL  — SDL → bus_push_*; bus_dispatch INPUT (KEY→nav/mapui, MOVE→look, MOUSE→click)
+//   SIM   — tick bus; phys_step; nav_step (if map closed); level_rebuild → phys_rebuild
+//   PRESENT — gfx_present (CPU DDA/2D) then mapui_draw overlay; bus frame_end
+// After app_frame: sync relative-mouse lock from mapui; upload gfx fb → SDL texture.
+// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD wall walk + look clamp + map click-edit + DDA).
 import jog_sdl.sdl
 import jog_engine.engine.core
 import jog_engine.engine.world

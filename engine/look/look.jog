@@ -1,6 +1,13 @@
 // Replaceable 3D mouse look (JOG-260/261).
-// Relative mouse → yaw (nav dir/plane) + pitch (horizon), when map closed / lock on.
-// Pitch clamped to configurable ±limit so look cannot flip/invert. No Dust2.
+// Package: engine.look — relative mouse → yaw/pitch on engine.nav pose.
+//
+// Input: BUS_EV_MOUSE_MOVE (dx, dy) while mapui wants mouse lock (map closed).
+// Polarity (JOG-261 defaults): mouse right (+dx) → turn right (positive yaw);
+//   mouse up (−dy, SDL) → look up (positive pitch). look_yaw_invert=1 restores
+//   JOG-260 inverted yaw. Pitch clamped to [min,max] (default ±85); default
+//   spawn pitch is slight look-down (−LOOK_DEFAULT_PITCH_MAG via *-1.0).
+// Writes nav_rotate_yaw / nav_add_pitch / nav_bind_camera. Replaceable: LookController.
+// No Dust2. Avoid direct f64 compares of two negatives (compiler Friction).
 
 import jog_engine.engine.nav
 
@@ -23,6 +30,7 @@ var look_yaw_frames: i64 = 0
 var look_pitch_frames: i64 = 0
 var look_clamp_hits: i64 = 0
 
+// Defaults: natural yaw, ±85 pitch clamp, ~−18° default pitch. Call before look_apply_*.
 fn look_init(): i64 {
     look_yaw_sens = LOOK_DEFAULT_YAW_SENS
     look_pitch_sens = LOOK_DEFAULT_PITCH_SENS
@@ -160,6 +168,7 @@ fn look_clamp_pitch() {
 }
 
 // Bus MOUSE_MOVE / relative delta: dx → yaw, dy → pitch (SDL +Y down → look down).
+// Caller gates on mapui_wants_mouse_lock (hybrid_demo DemoBusRunner).
 fn look_on_mouse_move(dx: i64, dy: i64) {
     if (look_ok() == 0) {
         return

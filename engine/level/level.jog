@@ -1,7 +1,12 @@
 // Dynamic tile level model (JOG-254).
-// Load / mutate / query tile walls over engine.scene. Replaceable; no Dust2.
-// SCENE_HOOK_LEVEL: dirty flush via LevelRunner (PhysLevelRunner rebuilds collision).
-// Scalar APIs only (no struct returns on the hot path).
+// Package: engine.level — mutate/query API over scene tiles + dirty/rebuild tracking.
+//
+// Owns: dirty flag, applied generation, create/destroy counters, sample maps.
+// Does not own: tile storage (engine.scene), collision bodies (engine.physics).
+// SCENE_HOOK_LEVEL + level_rebuild(LevelRunner) flushes dirty → runner (stock:
+// PhysLevelRunner / DemoLevelRunner → phys_rebuild). mapui click-edit calls
+// level_create_wall / level_destroy_wall, which mark dirty for the next SIM flush.
+// Scalar APIs only. Tile ids must stay in sync with SCENE_TILE_* (no cross-pkg alias).
 
 import jog_engine.engine.scene
 
@@ -17,6 +22,7 @@ var level_create_count: i64 = 0
 var level_destroy_count: i64 = 0
 
 // Optional rebuild callback (kind+ud), same shape as BusRunner / SystemRunner.
+// Invoked by level_rebuild only when SCENE_HOOK_LEVEL is set and needs_rebuild.
 interface struct LevelRunner {
     fn on_rebuild(s: *Scene, ud: *byte)
 }
@@ -62,6 +68,7 @@ fn level_sync_applied(s: *Scene) {
     level_dirty_flag = 0
 }
 
+// 1 when dirty flag set or scene.gen != applied generation.
 fn level_needs_rebuild(s: *Scene): i64 {
     if (s == null) {
         return 0
@@ -93,6 +100,7 @@ fn level_solid(s: *Scene, tx: i64, ty: i64): i64 {
     return scene_tile_solid(s, tx, ty)
 }
 
+// scene_set_tile + dirty. Prefer create/destroy_wall for editor semantics.
 fn level_set(s: *Scene, tx: i64, ty: i64, tid: i64): i64 {
     if (scene_set_tile(s, tx, ty, tid) == 0) {
         return 0
@@ -245,6 +253,7 @@ fn level_sample_map(s: *Scene): i64 {
 }
 
 // Flush dirty level into SCENE_HOOK_LEVEL runner (no-op when unbound / clean).
+// After on_rebuild, syncs applied gen and clears dirty.
 fn level_rebuild(s: *Scene, runner: LevelRunner, ud: *byte) {
     if (s == null) {
         return

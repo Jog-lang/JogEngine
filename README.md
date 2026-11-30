@@ -12,12 +12,13 @@ Reusable CPU-3D packages for Jog (`module jog_engine`, `kind library`) plus a Wo
 
 ```
 JogEngine/
-  jog.mod                 # export math/time/core/world/app/scene/bus/level/jobs/assets/msg/…
-  engine/math/ time/ core/ world/ app/ scene/ bus/ level/ jobs/ assets/
-  engine/msg/ collision/ render2d/ render3d/ audio/
+  jog.mod                 # export math/time/core/world/app/scene/bus/level/…/look/graphics/mapui/…
+  docs/hybrid-systems.md  # hybrid 2D/3D systems map (scene…mapui + hybrid_demo)
+  engine/math/ time/ core/ world/ app/ scene/ bus/ level/ physics/ nav/ look/
+  engine/graphics/ mapui/ jobs/ assets/ msg/ collision/ render2d/ render3d/ audio/
   deps/jog_sdl-*.jogz     # packed JogSDL (gitignored; scripts/pack-deps.sh)
   examples/core_loop/     # Clock/System/PhaseQueue/World/App smoke
-  examples/hybrid_demo/   # tile/cube scene ownership shell (not Dust2)
+  examples/hybrid_demo/   # tile/cube hybrid shell (not Dust2)
   examples/raycaster/     # native 3D demo
   examples/dust2_fps/     # OBJ soft-mesh FPS (WASD + jump)
   examples/tilemap2d/     # Phase 2 tiles+sprites+UI
@@ -27,6 +28,8 @@ JogEngine/
 ```
 
 Import engine packages as `jog_engine.engine.<pkg>` (directory `source engine` keeps the `engine.` segment, same pattern as `jog_sdl.sdl.window`).
+
+**Hybrid stack (working today):** scene → bus → level → physics → nav → look → graphics (`PresentBackend`) → mapui, wired by `examples/hybrid_demo`. Systems overview + interaction schemas: [`docs/hybrid-systems.md`](docs/hybrid-systems.md).
 
 ## Setup
 
@@ -95,7 +98,7 @@ cd examples/hybrid_demo
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 ```
 
-Tile/cube level host via scene + bus + level + physics + WASD nav + PresentBackend (CPU DDA 3D / top-down 2D, Vulkan-shaped stub) + M map click-edit. Not Dust2.
+Tile/cube level host via scene + bus + level + physics + WASD nav + mouse look + PresentBackend (CPU DDA 3D / top-down 2D, Vulkan-shaped stub) + M map click-edit. Not Dust2. See [`docs/hybrid-systems.md`](docs/hybrid-systems.md).
 
 
 ## Library check

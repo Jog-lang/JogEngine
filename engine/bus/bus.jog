@@ -1,7 +1,13 @@
 // Replaceable frame-phased event bus (JOG-253).
-// Phases: INPUT → SIM → RENDER. Default ring + BusRunner dispatch.
-// Swap via EventBus iface (DefaultBus wraps package procs); no Dust2 types.
-// Chan/select later — frame ring until then (same interim as engine.msg).
+// Package: engine.bus — frame-local ring between SDL poll and sim/present.
+//
+// Phases: INPUT → SIM → RENDER (demo dispatches each in POLL / SIM / PRESENT).
+// Stock path: package globals + bus_push_* / bus_dispatch(BusRunner).
+// Replaceable seam: EventBus (DefaultBus wraps those procs). BusRunner is the
+// kind+ud handler shape (same idea as PhaseQueue SystemRunner).
+// Scene: SCENE_HOOK_EVENTS → scene_events_begin/end call bus_frame_*; SIM dispatch
+// stays demo-owned (needs a BusRunner). Overflow drops oldest (bus_dropped++).
+// Chan/select later — frame ring until then (same interim as engine.msg). No Dust2.
 
 val BUS_PHASE_INPUT: i64 = 1
 val BUS_PHASE_SIM: i64 = 2
@@ -9,8 +15,11 @@ val BUS_PHASE_RENDER: i64 = 3
 
 val BUS_EV_NONE: i64 = 0
 val BUS_EV_QUIT: i64 = 1
+// KEY: a=scancode, b=down(0/1).
 val BUS_EV_KEY: i64 = 2
+// TICK: a=tick counter (SIM phase).
 val BUS_EV_TICK: i64 = 3
+// MOUSE: a=x, b=y (fb/window space), c=button, d=down — map click-edit.
 val BUS_EV_MOUSE: i64 = 4
 // Relative mouse look deltas (pixels): a=dx, b=dy. Used when relative lock is on.
 val BUS_EV_MOUSE_MOVE: i64 = 5
@@ -40,6 +49,7 @@ var bus_disp_sim: i64 = 0
 var bus_disp_render: i64 = 0
 
 // Hot-path handler: one event → demo/engine code (kind+ud via runner, like PhaseQueue).
+// hybrid_demo: KEY→nav/mapui, MOUSE_MOVE→look (if lock), MOUSE→mapui_click, QUIT.
 interface struct BusRunner {
     fn on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, ud: *byte)
 }
@@ -75,6 +85,7 @@ fn bus_peek64(p: *byte, off: i64): i64 {
     return b0 + (b1 << 8) + (b2 << 16) + (b3 << 24) + (b4 << 32) + (b5 << 40) + (b6 << 48) + (b7 << 56)
 }
 
+// Alloc ring once; bumps generation. Idempotent if buf already live.
 fn bus_init(): i64 {
     if (bus_buf == null) {
         bus_buf = alloc(BUS_CAP * BUS_STRIDE)
@@ -131,6 +142,7 @@ fn bus_reset_dispatch_counts() {
     bus_disp_render = 0
 }
 
+// Enqueue one event. Full ring → drop oldest, then append (returns 1).
 fn bus_push(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64): i64 {
     if (bus_buf == null) {
         if (bus_init() == 0) {
@@ -193,7 +205,7 @@ fn bus_bump_dispatch(phase: i64) {
     }
 }
 
-// Drain matching phase events to runner; re-queue the rest (order preserved among survivors).
+// Drain matching phase events to runner; re-queue the rest (order among survivors).
 fn bus_dispatch(phase: i64, runner: BusRunner) {
     if (bus_ready == 0 || bus_buf == null) {
         return
@@ -215,6 +227,7 @@ fn bus_dispatch(phase: i64, runner: BusRunner) {
 }
 
 // Scene hook helpers — ud reserved for custom EventBus state; null → package default.
+// Pair with scene_events_begin / scene_events_end when SCENE_HOOK_EVENTS is set.
 fn bus_frame_begin(ud: *byte) {
     if (bus_ready == 0) {
         bus_init()

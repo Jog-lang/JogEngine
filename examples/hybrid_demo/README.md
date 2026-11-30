@@ -2,6 +2,8 @@
 
 Tile/cube hybrid shell: bus, level, physics, WASD nav, mouse look, PresentBackend CPU (DDA 3D / tiles 2D), and M→map click create/destroy walls. Not Dust2.
 
+Systems overview (frame loop, seams, schemas): [`../../docs/hybrid-systems.md`](../../docs/hybrid-systems.md).
+
 ```bash
 export JOG=~/.local/bin/jog-v2
 export JOG_BUILD=~/.local/bin/jog-build
