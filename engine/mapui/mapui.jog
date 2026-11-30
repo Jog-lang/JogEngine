@@ -1,7 +1,7 @@
-// 2D map overlay + mouse-lock policy (JOG-257).
+// 2D map overlay + mouse-lock + click edit (JOG-257/258).
 // M toggles a top-down view of engine.level tiles on the shared scene.
-// When open: unlock mouse (relative off); when closed: re-lock for 3D play.
-// Click edit is JOG-258. No Dust2. Scalar APIs only.
+// When open: unlock mouse; tile click → create/destroy wall (live dirty).
+// No Dust2. Scalar APIs only.
 
 import jog_engine.engine.scene
 import jog_engine.engine.level
@@ -12,6 +12,10 @@ val MAPUI_EMPTY_ARGB: i64 = 4279374356
 val MAPUI_PLAYER_ARGB: i64 = 4294956800
 val MAPUI_PANEL_ARGB: i64 = 4278190080
 val MAPUI_BORDER_ARGB: i64 = 4286611584
+
+val MAPUI_CLICK_MISS: i64 = 0
+val MAPUI_CLICK_CREATE: i64 = 1
+val MAPUI_CLICK_DESTROY: i64 = 2
 
 var mapui_ready: i64 = 0
 var mapui_open: i64 = 0
@@ -24,10 +28,16 @@ var mapui_draw_count: i64 = 0
 var mapui_cell: i64 = 5
 var mapui_origin_x: i64 = 8
 var mapui_origin_y: i64 = 8
+var mapui_create_count: i64 = 0
+var mapui_destroy_count: i64 = 0
+var mapui_last_tx: i64 = -1
+var mapui_last_ty: i64 = -1
+var mapui_last_click: i64 = 0
 
 // Replaceable seam — demos may swap; DefaultMapUi is stock.
 interface struct MapUiController {
     fn on_key(scancode: i64, down: i64)
+    fn on_click(s: *Scene, fb_x: i64, fb_y: i64): i64
     fn visible(): i64
     fn wants_mouse_lock(): i64
 }
@@ -42,6 +52,11 @@ fn mapui_init(): i64 {
     mapui_cell = 5
     mapui_origin_x = 8
     mapui_origin_y = 8
+    mapui_create_count = 0
+    mapui_destroy_count = 0
+    mapui_last_tx = 0 - 1
+    mapui_last_ty = 0 - 1
+    mapui_last_click = 0
     mapui_ready = 1
     return 1
 }
@@ -92,11 +107,88 @@ fn mapui_draws(): i64 {
     return mapui_draw_count
 }
 
+fn mapui_creates(): i64 {
+    return mapui_create_count
+}
+
+fn mapui_destroys(): i64 {
+    return mapui_destroy_count
+}
+
+fn mapui_last_tile_x(): i64 {
+    return mapui_last_tx
+}
+
+fn mapui_last_tile_y(): i64 {
+    return mapui_last_ty
+}
+
+fn mapui_last_click_kind(): i64 {
+    return mapui_last_click
+}
+
 fn mapui_reset_stats() {
     mapui_toggle_count = 0
     mapui_open_count = 0
     mapui_close_count = 0
     mapui_draw_count = 0
+    mapui_create_count = 0
+    mapui_destroy_count = 0
+    mapui_last_click = 0
+}
+
+// Map fb pixel → tile indices. Returns 1 on hit; writes mapui_last_tx/ty.
+fn mapui_hit_tile(s: *Scene, fb_x: i64, fb_y: i64): i64 {
+    mapui_last_tx = 0 - 1
+    mapui_last_ty = 0 - 1
+    if (s == null || scene_ok(s) == 0) {
+        return 0
+    }
+    val mw = scene_map_w(s)
+    val mh = scene_map_h(s)
+    val cell = mapui_cell
+    if (cell < 1) {
+        return 0
+    }
+    if (fb_x < mapui_origin_x || fb_y < mapui_origin_y) {
+        return 0
+    }
+    val tx = (fb_x - mapui_origin_x) / cell
+    val ty = (fb_y - mapui_origin_y) / cell
+    if (tx < 0 || ty < 0 || tx >= mw || ty >= mh) {
+        return 0
+    }
+    mapui_last_tx = tx
+    mapui_last_ty = ty
+    return 1
+}
+
+// Click edit while map open: wall → destroy, else → create. Marks level dirty.
+// Returns MAPUI_CLICK_* .
+fn mapui_click(s: *Scene, fb_x: i64, fb_y: i64): i64 {
+    mapui_last_click = MAPUI_CLICK_MISS
+    if (mapui_ready == 0 || mapui_open == 0 || s == null) {
+        return MAPUI_CLICK_MISS
+    }
+    if (mapui_hit_tile(s, fb_x, fb_y) == 0) {
+        return MAPUI_CLICK_MISS
+    }
+    val tx = mapui_last_tx
+    val ty = mapui_last_ty
+    if (level_solid(s, tx, ty) != 0) {
+        if (level_destroy_wall(s, tx, ty) != 0) {
+            mapui_destroy_count = mapui_destroy_count + 1
+            mapui_last_click = MAPUI_CLICK_DESTROY
+            return MAPUI_CLICK_DESTROY
+        }
+        return MAPUI_CLICK_MISS
+    }
+    if (level_create_wall(s, tx, ty) != 0) {
+        mapui_create_count = mapui_create_count + 1
+        mapui_last_click = MAPUI_CLICK_CREATE
+        return MAPUI_CLICK_CREATE
+    }
+    return MAPUI_CLICK_MISS
 }
 
 fn mapui_set_open(on: i64) {
@@ -219,6 +311,10 @@ struct DefaultMapUi {
 
 fn *DefaultMapUi.on_key(scancode: i64, down: i64) {
     mapui_on_key(scancode, down)
+}
+
+fn *DefaultMapUi.on_click(s: *Scene, fb_x: i64, fb_y: i64): i64 {
+    return mapui_click(s, fb_x, fb_y)
 }
 
 fn *DefaultMapUi.visible(): i64 {
