@@ -1,35 +1,23 @@
 // engine.assets — bump-safe CPU texture helpers (Phase 1 lift from raycaster).
 // ARGB8888 little-endian in memory (B,G,R,A). Scalar + *byte only (no struct returns).
 // Phase 4: IO Dispatcher loads + generation cancel via engine.jobs / engine.msg.
+import std.bytes
+import std.c
+import std.io
 import std.math
 import jog_engine.engine.jobs
 import jog_engine.engine.msg
-
-extern {
-    fn fopen(path: *byte, mode: *byte): *byte
-    fn fread(ptr: *byte, size: u64, nmemb: u64, stream: *byte): u64
-    fn fwrite(ptr: *byte, size: u64, nmemb: u64, stream: *byte): u64
-    fn fclose(stream: *byte): i32
-}
 
 // Last successful load size (PPM / ARGB atlas).
 var tex_w: i64 = 0
 var tex_h: i64 = 0
 
 fn tex_poke32(p: *byte, off: i64, v: i64) {
-    p[off] = v & 255
-    p[off + 1] = (v >> 8) & 255
-    p[off + 2] = (v >> 16) & 255
-    p[off + 3] = (v >> 24) & 255
+    bytes.write_u32_le(p, off, v)
 }
 
 fn tex_peek32(p: *byte, off: i64): i64 {
-    // Mask — Jog byte loads may be sign-extended into i64.
-    val b0 = p[off] & 255
-    val b1 = p[off + 1] & 255
-    val b2 = p[off + 2] & 255
-    val b3 = p[off + 3] & 255
-    return b0 + (b1 << 8) + (b2 << 16) + (b3 << 24)
+    return bytes.read_u32_le(p, off)
 }
 
 // Wrap into [0, 1).
@@ -226,12 +214,13 @@ fn tex_decode_ppm(buf: *byte, n: i64, out: *byte, out_cap: i64): i64 {
 
 fn tex_load_file(path: *byte, dest: *byte, cap: i64): i64 {
     // Returns bytes read into dest, or -1 on failure.
-    val f = fopen(path, c"rb")
-    if (f == null) {
+    if (path == null || dest == null || cap <= 0) {
         return 0 - 1
     }
-    val n = fread(dest, 1, cap as u64, f)
-    fclose(f)
+    val (n, err) = io.read_into(c.fromCStr(path as *const c.char), dest, cap as usize)
+    if (err != null) {
+        return 0 - 1
+    }
     return n as i64
 }
 
@@ -428,28 +417,11 @@ var mesh_parse_f: f64 = 0.0
 var mesh_parse_i: i64 = 0
 
 fn mesh_poke64(p: *byte, i: i64, v: i64) {
-    val off = i * 8
-    p[off] = v & 255
-    p[off + 1] = (v >> 8) & 255
-    p[off + 2] = (v >> 16) & 255
-    p[off + 3] = (v >> 24) & 255
-    p[off + 4] = (v >> 32) & 255
-    p[off + 5] = (v >> 40) & 255
-    p[off + 6] = (v >> 48) & 255
-    p[off + 7] = (v >> 56) & 255
+    bytes.write_u64_le(p, i * 8, v)
 }
 
 fn mesh_peek64(p: *byte, i: i64): i64 {
-    val off = i * 8
-    val b0 = p[off] & 255
-    val b1 = p[off + 1] & 255
-    val b2 = p[off + 2] & 255
-    val b3 = p[off + 3] & 255
-    val b4 = p[off + 4] & 255
-    val b5 = p[off + 5] & 255
-    val b6 = p[off + 6] & 255
-    val b7 = p[off + 7] & 255
-    return b0 + (b1 << 8) + (b2 << 16) + (b3 << 24) + (b4 << 32) + (b5 << 40) + (b6 << 48) + (b7 << 56)
+    return bytes.read_u64_le(p, i * 8)
 }
 
 fn mesh_pokef(p: *byte, i: i64, v: f64) {

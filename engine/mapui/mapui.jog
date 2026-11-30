@@ -8,6 +8,7 @@
 // Distinct from gfx GFX_VIEW_2D (full-frame top-down). Replaceable: MapUiController.
 // No Dust2. Scalar APIs only.
 
+import std.bytes
 import jog_engine.engine.scene
 import jog_engine.engine.level
 
@@ -243,11 +244,7 @@ fn mapui_put_px(fb: *byte, fb_w: i64, fb_h: i64, x: i64, y: i64, argb: i64) {
     if (fb == null || x < 0 || y < 0 || x >= fb_w || y >= fb_h) {
         return
     }
-    val off = (y * fb_w + x) * 4
-    fb[off] = argb & 255
-    fb[off + 1] = (argb >> 8) & 255
-    fb[off + 2] = (argb >> 16) & 255
-    fb[off + 3] = (argb >> 24) & 255
+    bytes.write_u32_le(fb, (y * fb_w + x) * 4, argb)
 }
 
 fn mapui_fill_rect(fb: *byte, fb_w: i64, fb_h: i64, x: i64, y: i64, w: i64, h: i64, argb: i64) {

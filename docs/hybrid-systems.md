@@ -11,6 +11,8 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns).
 
+**Std helpers (JOG-265):** LE pick/poke goes through `std.bytes` (`write_u32_le` / `read_u64_le`, …); capped file loads use `std.io.read_into`. Milli-unit `pokef`/`peekf` wrappers stay engine-local until IEEE f64 bitcast lands. Prefer `std.math` / `std.os` over demo-local abs/min/env externs.
+
 ---
 
 ## Package roles

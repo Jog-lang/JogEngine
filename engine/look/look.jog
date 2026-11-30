@@ -9,6 +9,7 @@
 // Writes nav_rotate_yaw / nav_add_pitch / nav_bind_camera. Replaceable: LookController.
 // No Dust2.
 
+import std.math
 import jog_engine.engine.nav
 
 val LOOK_DEFAULT_YAW_SENS: f64 = 0.003
@@ -144,19 +145,11 @@ fn look_pitch(): f64 {
 }
 
 fn look_clamp_pitch() {
-    var p = nav_pitch_get()
-    var hit = 0
-    if (p > look_pitch_max) {
-        p = look_pitch_max
-        hit = 1
-    }
-    if (p < look_pitch_min) {
-        p = look_pitch_min
-        hit = 1
-    }
-    if (hit != 0) {
+    val p = nav_pitch_get()
+    val c = clampf(p, look_pitch_min, look_pitch_max)
+    if (c != p) {
         look_clamp_hits = look_clamp_hits + 1
-        nav_set_pitch(p)
+        nav_set_pitch(c)
     }
 }
 

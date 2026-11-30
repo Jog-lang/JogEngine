@@ -7,6 +7,7 @@
 //   PRESENT — gfx_present (CPU DDA/2D) then mapui_draw overlay; bus frame_end
 // After app_frame: sync relative-mouse lock from mapui; upload gfx fb → SDL texture.
 // Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD wall walk + look clamp + map click-edit + DDA).
+import std.os
 import jog_sdl.sdl
 import jog_engine.engine.core
 import jog_engine.engine.world
@@ -22,11 +23,6 @@ import jog_engine.engine.mapui
 import jog_engine.engine.jobs
 import jog_engine.engine.msg
 import jog_engine.engine.render3d
-
-extern {
-    fn getenv(name: *byte): *byte
-    fn strcmp(a: *byte, b: *byte): i32
-}
 
 val WIN_W: i32 = 640
 val WIN_H: i32 = 400
@@ -64,14 +60,11 @@ var mouse_lock: i64 = 0
 val MOUSE_BTN_LEFT: i64 = 1
 
 fn wants_smoke(): i64 {
-    val p = getenv(c"JOGENGINE_HYBRID_SMOKE")
-    if (p == null) {
+    val (v, ok) = os.env("JOGENGINE_HYBRID_SMOKE")
+    if (!ok) {
         return 0
     }
-    if (strcmp(p, c"1") == 0) {
-        return 1
-    }
-    if (strcmp(p, c"true") == 0) {
+    if (v == "1" || v == "true") {
         return 1
     }
     return 0

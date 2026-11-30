@@ -5,6 +5,8 @@
 // After JogCompiler #30, numeric `as` is sitofp/fptosi — do NOT use the old
 // IEEE 2^52 bitcast "i_to_f" trick (it becomes sitofp of F52+n and produces
 // garbage → every column paints door lime 0xffccff00 = solid green).
+import std.bytes
+import std.c
 import std.math
 
 fn cell_coord(v: f64): i64 {
@@ -16,28 +18,19 @@ fn f_to_i(v: f64): i64 {
 }
 
 fn poke32(p: *byte, off: i64, v: i64) {
-    p[off] = v & 255
-    p[off + 1] = (v >> 8) & 255
-    p[off + 2] = (v >> 16) & 255
-    p[off + 3] = (v >> 24) & 255
-}
-
-extern {
-    fn fopen(path: *byte, mode: *byte): *byte
-    fn fwrite(ptr: *byte, size: u64, nmemb: u64, stream: *byte): u64
-    fn fclose(stream: *byte): i32
+    bytes.write_u32_le(p, off, v)
 }
 
 // Smoke evidence: write /tmp/jogengine_raycaster_fb.ppm (RGB from ARGB8888 LE).
 fn dump_fb_ppm(pixels: *byte, fb_w: i64, fb_h: i64) {
-    val f = fopen(c"/tmp/jogengine_raycaster_fb.ppm", c"wb")
+    val f = c.fopen(c"/tmp/jogengine_raycaster_fb.ppm", c"wb")
     if (f == null) {
         print("dump_fb_ppm: fopen failed\n")
         return
     }
     val rgb = alloc(3)
     // P6 header for 160x100
-    fwrite(c"P6\n160 100\n255\n", 1, 15, f)
+    c.fwrite(c"P6\n160 100\n255\n" as *const void, 1, 15, f!!)
     var i = 0
     val n = fb_w * fb_h
     while (i < n) {
@@ -46,10 +39,10 @@ fn dump_fb_ppm(pixels: *byte, fb_w: i64, fb_h: i64) {
         rgb[0] = pixels[off + 2]
         rgb[1] = pixels[off + 1]
         rgb[2] = pixels[off]
-        fwrite(rgb, 1, 3, f)
+        c.fwrite(rgb as *const void, 1, 3, f!!)
         i = i + 1
     }
-    fclose(f)
+    c.fclose(f!!)
     print("wrote /tmp/jogengine_raycaster_fb.ppm\n")
 }
 
@@ -128,8 +121,8 @@ fn demo_map(): *byte {
     return cells
 }
 
-fn abs_f(v: f64): f64 {
-    return fabs(v)
+fn f64_abs(v: f64): f64 {
+    return f64_abs(v)
 }
 
 // Axis-separated move into empty / open-door cells (mutates cam_pos_*).
@@ -176,10 +169,10 @@ fn map_cast(cells: *byte, pos_x: f64, pos_y: f64, ray_x: f64, ray_y: f64) {
     var delta_dist_x = 1000000000.0
     var delta_dist_y = 1000000000.0
     if (ray_x != 0.0) {
-        delta_dist_x = abs_f(1.0 / ray_x)
+        delta_dist_x = f64_abs(1.0 / ray_x)
     }
     if (ray_y != 0.0) {
-        delta_dist_y = abs_f(1.0 / ray_y)
+        delta_dist_y = f64_abs(1.0 / ray_y)
     }
     var step_x: i64 = 0
     var step_y: i64 = 0
