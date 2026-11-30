@@ -1,8 +1,17 @@
 // Hybrid tile/cube scene ownership (JOG-252).
-// Owns the level host: tile grid + cube prop slots + optional World bind.
-// Events (JOG-253) dispatch via engine.bus when SCENE_HOOK_EVENTS is set;
-// dynamic tiles (JOG-254); physics (JOG-255); nav+soft graphics (JOG-256); PresentBackend (JOG-259).
-// Scalar/SoA only on the hot path (no struct returns).
+// Package: engine.scene — shared level host for the hybrid 2D/3D stack.
+//
+// Owns: row-major tile grid, cube prop SoA slots, optional World bind, generation,
+//       and hook bitset + ud pointers for sibling leaves (bus/level/physics/graphics).
+// Does not own: event ring (engine.bus), wall mutation API (engine.level), collision
+//               bake (engine.physics), camera (engine.nav/look), framebuffer draw
+//               (engine.graphics / mapui). Import cycles are avoided: hook gates here
+//               are no-ops; demos call the sibling package when the hook bit is set.
+//
+// Callers (see examples/hybrid_demo): scene_init → bind world/hooks → seed via
+// engine.level → each frame scene_events_* / scene_*_step gates + sibling procs.
+// Invariants: tiles OOB reads as WALL (solid); gen bumps on any mutate; scalar/SoA
+// only on the hot path (no struct returns). JOG-253…259 leave hooks.
 
 import jog_engine.engine.world
 import jog_engine.engine.bus
@@ -15,12 +24,13 @@ val SCENE_TILE_EMPTY: i64 = 0
 val SCENE_TILE_FLOOR: i64 = 1
 val SCENE_TILE_WALL: i64 = 2
 
-// Hook bitset — replaceable seams for sibling leaves.
+// Hook bitset — replaceable seams for sibling leaves (ud reserved; often null).
 val SCENE_HOOK_EVENTS: i64 = 1
 val SCENE_HOOK_PHYSICS: i64 = 2
 val SCENE_HOOK_LEVEL: i64 = 4
 val SCENE_HOOK_GRAPHICS: i64 = 8
 
+// Shared host: map dims + tile bytes + cube SoA (milli-fixed f64 in *byte) + hooks.
 struct Scene {
     map_w: i64
     map_h: i64
@@ -75,6 +85,7 @@ fn scene_peekf(p: *byte, i: i64): f64 {
     return (milli as f64) * 1.0 / 1000.0
 }
 
+// Zeroed host (null buffers). Prefer scene_init for a usable map.
 fn scene_empty(): Scene {
     return Scene(
         map_w: 0,
@@ -96,6 +107,7 @@ fn scene_empty(): Scene {
     )
 }
 
+// Alloc tiles + cube slots; returns 1 on ok. Non-positive dims use defaults.
 fn scene_init(s: *Scene, map_w: i64, map_h: i64, cube_cap: i64): i64 {
     var w = map_w
     var h = map_h
@@ -145,6 +157,7 @@ fn scene_init(s: *Scene, map_w: i64, map_h: i64, cube_cap: i64): i64 {
     return 1
 }
 
+// 1 when tile buffer + positive dims are present.
 fn scene_ok(s: *Scene): i64 {
     if (s.tiles == null || s.cube_x == null) {
         return 0
@@ -155,6 +168,7 @@ fn scene_ok(s: *Scene): i64 {
     return 1
 }
 
+// Monotonic mutate counter — level/physics rebuild when this moves.
 fn scene_generation(s: *Scene): i64 {
     return s.gen
 }
@@ -171,6 +185,7 @@ fn scene_map_h(s: *Scene): i64 {
     return s.map_h
 }
 
+// Optional World pointer for Transform3 sync (nav_sync_world); not required for tiles.
 fn scene_bind_world(s: *Scene, w: *World) {
     s.world = w
     scene_bump(s)
@@ -180,6 +195,7 @@ fn scene_world(s: *Scene): *World {
     return s.world
 }
 
+// Row-major index, or -1 when OOB.
 fn scene_tile_index(s: *Scene, tx: i64, ty: i64): i64 {
     if (tx < 0 || ty < 0 || tx >= s.map_w || ty >= s.map_h) {
         return 0 - 1
@@ -187,6 +203,7 @@ fn scene_tile_index(s: *Scene, tx: i64, ty: i64): i64 {
     return ty * s.map_w + tx
 }
 
+// Write tile id (low 8 bits); bumps gen. Prefer engine.level for dirty tracking.
 fn scene_set_tile(s: *Scene, tx: i64, ty: i64, tid: i64): i64 {
     val idx = scene_tile_index(s, tx, ty)
     if (idx < 0 || s.tiles == null) {
@@ -197,6 +214,7 @@ fn scene_set_tile(s: *Scene, tx: i64, ty: i64, tid: i64): i64 {
     return 1
 }
 
+// OOB / null tiles → WALL (treat outside as solid for DDA / physics).
 fn scene_get_tile(s: *Scene, tx: i64, ty: i64): i64 {
     val idx = scene_tile_index(s, tx, ty)
     if (idx < 0 || s.tiles == null) {
@@ -205,6 +223,7 @@ fn scene_get_tile(s: *Scene, tx: i64, ty: i64): i64 {
     return s.tiles[idx] & 255
 }
 
+// 1 iff tile == SCENE_TILE_WALL (empty/floor are passable).
 fn scene_tile_solid(s: *Scene, tx: i64, ty: i64): i64 {
     if (scene_get_tile(s, tx, ty) == SCENE_TILE_WALL) {
         return 1
@@ -304,6 +323,7 @@ fn scene_cube_kind(s: *Scene, i: i64): i64 {
     return scene_peek64(s.cube_kind, i)
 }
 
+// Enable one SCENE_HOOK_* bit and store ud (often null — sibling package uses globals).
 fn scene_set_hook(s: *Scene, hook: i64, ud: *byte) {
     s.hooks = s.hooks | hook
     if (hook == SCENE_HOOK_EVENTS) {

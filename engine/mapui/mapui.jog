@@ -1,6 +1,11 @@
 // 2D map overlay + mouse-lock + click edit (JOG-257/258).
-// M toggles a top-down view of engine.level tiles on the shared scene.
-// When open: unlock mouse; tile click → create/destroy wall (live dirty).
+// Package: engine.mapui — top-down editor overlay on the shared PresentBackend fb.
+//
+// Toggle key (hybrid: Scancode.M) edge-triggers open/close. While open:
+//   wants_mouse_lock=0 (demo unlocks relative mouse); look ignored; nav_step skipped.
+//   Left-click in fb space → wall↔floor via level_create/destroy_wall (dirties level).
+// Draw: mapui_draw after gfx_present into the same ARGB fb (corner panel, not full 2D view).
+// Distinct from gfx GFX_VIEW_2D (full-frame top-down). Replaceable: MapUiController.
 // No Dust2. Scalar APIs only.
 
 import jog_engine.engine.scene
@@ -35,6 +40,7 @@ var mapui_last_ty: i64 = -1
 var mapui_last_click: i64 = 0
 
 // Replaceable seam — demos may swap; DefaultMapUi is stock.
+// on_click returns MAPUI_CLICK_*; visible/wants_mouse_lock drive demo input policy.
 interface struct MapUiController {
     fn on_key(scancode: i64, down: i64)
     fn on_click(s: *Scene, fb_x: i64, fb_y: i64): i64
@@ -65,10 +71,12 @@ fn mapui_ok(): i64 {
     return mapui_ready
 }
 
+// Bind the edge-triggered toggle scancode (hybrid_demo: Scancode.M).
 fn mapui_bind_toggle_key(sc: i64) {
     mapui_sc_toggle = sc
 }
 
+// Panel origin + cell size in soft-fb pixels (hybrid: 8,8,5 on 160×100).
 fn mapui_set_layout(origin_x: i64, origin_y: i64, cell: i64) {
     mapui_origin_x = origin_x
     mapui_origin_y = origin_y

@@ -1,8 +1,12 @@
 // Replaceable tile physics (JOG-255).
-// Rebuild wall bodies from engine.level / scene tiles; resolve AABB/circle moves.
-// Lifts tilemap2d axis-separated tile resolve + collision-grid wall bake.
-// Swap via PhysicsBackend; stock TilePhysics. No Dust2 types.
-// Scalar APIs only (no struct returns on the hot path).
+// Package: engine.physics — tile solid resolve + collision-grid wall bake.
+//
+// Rebuild: walk level_solid tiles → coll_grid AABB bodies (id = PHYS_WALL_ID_BASE+…).
+// Move: axis-separated AABB/circle against solids; results in phys_out_* scalars.
+// SIM: phys_step (gated by SCENE_HOOK_PHYSICS) queries contact pairs; dt reserved.
+// Level dirty → PhysLevelRunner.on_rebuild → phys_rebuild (hybrid_demo LevelRunner).
+// Replaceable seam: PhysicsBackend (TilePhysics stock). Nav uses phys_try_move_circle.
+// Scalar APIs only. No Dust2 types.
 
 import jog_engine.engine.scene
 import jog_engine.engine.level
@@ -33,6 +37,7 @@ interface struct PhysicsBackend {
     fn step(s: *Scene, dt: f64)
 }
 
+// Init collision grid to map dims (one cell per tile). tile_size in world units.
 fn phys_init(tile_size: f64, map_w: i64, map_h: i64): i64 {
     var ts = tile_size
     if (ts < 0.001) {
@@ -241,7 +246,7 @@ fn phys_step(s: *Scene, dt: f64) {
     phys_step_count = phys_step_count + 1
 }
 
-// LevelRunner — dirty level flush rebuilds wall collision.
+// LevelRunner — dirty level flush rebuilds wall collision (stock pairing with level).
 struct PhysLevelRunner {
     tag: i64
 }

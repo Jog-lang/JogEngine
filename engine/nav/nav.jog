@@ -1,7 +1,12 @@
 // Avatar / camera navigation (JOG-256).
-// Bus KEY state → WASD step → engine.physics resolve. Floor plane matches
-// physics (x,y) and r3d camera; world Transform3 stores (x, height, y_floor).
-// Replaceable via NavController. No Dust2 types. Scalar APIs only.
+// Package: engine.nav — WASD pose on the floor plane + r3d camera bind.
+//
+// Bus KEY (via nav_on_key / sticky bits) → nav_step → phys_try_move_circle.
+// Floor plane (x,y) matches physics and r3d; Transform3 stores (x, height=0, y_floor).
+// View basis: dir + plane (FOV half-width NAV_DEFAULT_PLANE); yaw via nav_rotate_yaw
+// (sign chosen by engine.look); pitch stored here, applied in r3d_bind_camera.
+// hybrid_demo skips nav_step while mapui is open. Replaceable: NavController.
+// Scalar APIs only. No Dust2 types.
 
 import std.math
 import jog_engine.engine.scene
@@ -47,6 +52,7 @@ interface struct NavController {
     fn step(s: *Scene, dt: f64)
 }
 
+// Spawn pose + facing; builds perpendicular plane; clears sticky keys/stats.
 fn nav_init(x: f64, y: f64, dir_x: f64, dir_y: f64): i64 {
     nav_x = x
     nav_y = y
@@ -74,6 +80,7 @@ fn nav_ok(): i64 {
     return nav_ready
 }
 
+// Map SDL scancodes to sticky WASD bits (hybrid_demo: W/A/S/D).
 fn nav_bind_keys(sc_w: i64, sc_a: i64, sc_s: i64, sc_d: i64) {
     nav_sc_w = sc_w
     nav_sc_a = sc_a
@@ -209,7 +216,7 @@ fn nav_force_key_w(down: i64) {
     }
 }
 
-// Apply held WASD through phys_try_move_circle. Updates camera bind.
+// Apply held WASD through phys_try_move_circle. Always rebinds camera after.
 fn nav_step(s: *Scene, dt: f64) {
     if (nav_ready == 0 || s == null) {
         return
@@ -246,12 +253,13 @@ fn nav_step(s: *Scene, dt: f64) {
     nav_bind_camera()
 }
 
+// Push floor pose + pitch into engine.render3d camera (used by gfx DDA).
 fn nav_bind_camera() {
     r3d_bind_camera(nav_x, nav_y, nav_dir_x, nav_dir_y, nav_plane_x, nav_plane_y, nav_pitch)
     r3d_bind_eye_z(NAV_EYE_Z)
 }
 
-// Sync floor pose into World Transform3 as (x, height=0, y_floor).
+// Sync floor pose into World Transform3 as (x, height=0, y_floor); yaw unused (0).
 fn nav_sync_world(w: *World, id: i64) {
     if (w == null) {
         return
