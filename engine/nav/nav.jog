@@ -104,7 +104,7 @@ fn nav_set_pose(x: f64, y: f64, dir_x: f64, dir_y: f64) {
     nav_plane_y = dir_x * NAV_DEFAULT_PLANE
 }
 
-// Rotate view basis (dir + plane) by yaw radians (positive = turn left).
+// Rotate view basis (dir + plane) by yaw radians. Sign is chosen by engine.look.
 fn nav_rotate_yaw(radians: f64) {
     val c = cos(radians)
     val s = sin(radians)
