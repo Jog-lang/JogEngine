@@ -1,6 +1,6 @@
-// Hybrid demo shell: scene + bus + level + tile physics (JOG-252…255).
-// Frame phases drive INPUT → SIM → RENDER bus dispatch; level dirty → phys rebuild.
-// Smoke: JOGENGINE_HYBRID_SMOKE=1
+// Hybrid demo: scene + bus + level + physics + WASD nav + soft 3D view (JOG-252…256).
+// INPUT KEY → nav → phys_try_move_*; PRESENT → gfx soft cubes/tiles.
+// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD walk into a wall).
 import jog_sdl.sdl
 import jog_engine.engine.core
 import jog_engine.engine.world
@@ -9,6 +9,8 @@ import jog_engine.engine.scene
 import jog_engine.engine.bus
 import jog_engine.engine.level
 import jog_engine.engine.physics
+import jog_engine.engine.nav
+import jog_engine.engine.graphics
 import jog_engine.engine.jobs
 import jog_engine.engine.msg
 import jog_engine.engine.render3d
@@ -20,6 +22,11 @@ extern {
 
 val WIN_W: i32 = 640
 val WIN_H: i32 = 400
+val FB_W: i64 = 160
+val FB_H: i64 = 100
+val FB_W32: i32 = 160
+val FB_H32: i32 = 100
+val FB_BYTES: u64 = 64000
 val SMOKE_FRAMES: i64 = 30
 val KIND_POLL: i64 = 1
 val KIND_SIM: i64 = 2
@@ -27,6 +34,8 @@ val KIND_PRESENT: i64 = 3
 val CUBE_KIND_PROP: i64 = 1
 
 var g_scene: *Scene = null
+var g_world: *World = null
+var g_player: i64 = 0
 var poll_hits: i64 = 0
 var sim_hits: i64 = 0
 var present_hits: i64 = 0
@@ -38,6 +47,7 @@ var bus_render_seen: i64 = 0
 var smoke_key_pushed: i64 = 0
 var level_rebuild_hits: i64 = 0
 var phys_step_hits: i64 = 0
+var gfx_present_hits: i64 = 0
 
 fn wants_smoke(): i64 {
     val p = getenv(c"JOGENGINE_HYBRID_SMOKE")
@@ -84,7 +94,7 @@ fn *SdlPlatform.should_quit(): i64 {
     return self.quit
 }
 
-// Light BusRunner — counts phase hits; honors BUS_EV_QUIT.
+// BusRunner — KEY → nav; counts phase hits; honors QUIT.
 struct DemoBusRunner {
     tag: i64
 }
@@ -92,6 +102,9 @@ struct DemoBusRunner {
 fn *DemoBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, ud: *byte) {
     if (phase == BUS_PHASE_INPUT) {
         bus_input_seen = bus_input_seen + 1
+        if (ty == BUS_EV_KEY) {
+            nav_on_key(a, b)
+        }
     }
     if (phase == BUS_PHASE_SIM) {
         bus_sim_seen = bus_sim_seen + 1
@@ -104,7 +117,6 @@ fn *DemoBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, 
     }
 }
 
-// LevelRunner — dirty flush rebuilds wall collision via engine.physics.
 struct DemoLevelRunner {
     tag: i64
 }
@@ -125,7 +137,7 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
         if (g_scene != null) {
             scene_events_begin(g_scene)
         }
-        // Smoke has no real key events — inject one INPUT sample per first poll.
+        // Smoke: hold W via bus (sticky nav key state).
         if (smoke_key_pushed == 0) {
             bus_push_key(Scancode.W as i64, 1)
             smoke_key_pushed = 1
@@ -144,6 +156,11 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
                 phys_step(g_scene, dt)
                 phys_step_hits = phys_step_hits + 1
             }
+            // WASD → phys_try_move_* (nav reads sticky keys from bus).
+            nav_step(g_scene, dt)
+            if (g_world != null) {
+                nav_sync_world(g_world, g_player)
+            }
             scene_level_rebuild(g_scene)
             var level_runner = DemoLevelRunner(tag: 0)
             level_rebuild(g_scene, level_runner as LevelRunner, null)
@@ -153,10 +170,13 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
     if (kind == KIND_PRESENT) {
         present_hits = present_hits + 1
         if (g_scene != null) {
-            // RENDER marker (custom code 1) — proves render-phase dispatch.
             bus_push_custom(BUS_PHASE_RENDER, 1, present_hits, 0)
             bus_dispatch(BUS_PHASE_RENDER, bus_runner as BusRunner)
             scene_graphics_present(g_scene, dt)
+            if (scene_has_hook(g_scene, SCENE_HOOK_GRAPHICS) != 0) {
+                gfx_present(g_scene, dt)
+                gfx_present_hits = gfx_present_hits + 1
+            }
             scene_events_end(g_scene)
         }
         return
@@ -182,11 +202,9 @@ fn empty_world(): World {
 
 fn seed_hybrid_scene(s: *Scene): i64 {
     level_reset_stats()
-    // Dynamic sample map via engine.level (not Dust2; replaceable).
     if (level_sample_map(s) == 0) {
         return 0
     }
-    // Cube props (generic placeholders).
     if (scene_add_cube(s, 3.5, 0.5, 3.5, CUBE_KIND_PROP) < 0) {
         return 0
     }
@@ -199,7 +217,6 @@ fn seed_hybrid_scene(s: *Scene): i64 {
     return 1
 }
 
-// Smoke: create a wall, destroy another, query solids — proves mutate API.
 fn smoke_level_mutate(s: *Scene): i64 {
     val before = level_wall_count(s)
     if (level_create_wall(s, 4, 4) == 0) {
@@ -211,7 +228,6 @@ fn smoke_level_mutate(s: *Scene): i64 {
     if (level_solid(s, 4, 4) == 0) {
         return 0
     }
-    // Destroy an interior pillar from the sample map.
     if (level_destroy_wall(s, 5, 5) == 0) {
         return 0
     }
@@ -222,7 +238,6 @@ fn smoke_level_mutate(s: *Scene): i64 {
         return 0
     }
     val after = level_wall_count(s)
-    // +1 create, -1 destroy → same count; niche walls from sample remain.
     if (after != before) {
         return 0
     }
@@ -235,9 +250,7 @@ fn smoke_level_mutate(s: *Scene): i64 {
     return 1
 }
 
-// Smoke: resolve AABB against tiles + prove replaceable PhysicsBackend seam.
 fn smoke_physics_resolve(s: *Scene): i64 {
-    // Open floor at (2,2) — body fully inside the cell.
     val body_w = 0.4
     val body_h = 0.4
     val open_x = 2.3
@@ -245,32 +258,27 @@ fn smoke_physics_resolve(s: *Scene): i64 {
     if (phys_aabb_blocked(s, open_x, open_y, body_w, body_h) != 0) {
         return 0
     }
-    // Step into border wall at x=0 → blocked on X.
     if (phys_try_move_aabb(s, open_x, open_y, body_w, body_h, 0.0 - 2.0, 0.0) == 0) {
         return 0
     }
     if (phys_out_blocked() == 0) {
         return 0
     }
-    // X should stay put; Y unchanged.
     if (phys_out_pos_x() != open_x || phys_out_pos_y() != open_y) {
         return 0
     }
-    // Free move inside floor.
     if (phys_try_move_aabb(s, open_x, open_y, body_w, body_h, 0.2, 0.1) != 0) {
         return 0
     }
     if (phys_out_pos_x() != open_x + 0.2 || phys_out_pos_y() != open_y + 0.1) {
         return 0
     }
-    // Destroyed pillar at (5,5) must be walkable; created wall at (4,4) solid.
     if (phys_aabb_blocked(s, 5.3, 5.3, body_w, body_h) != 0) {
         return 0
     }
     if (phys_aabb_blocked(s, 4.3, 4.3, body_w, body_h) == 0) {
         return 0
     }
-    // Replaceable seam: stock TilePhysics as PhysicsBackend.
     var stock = phys_default()
     var backend = stock as PhysicsBackend
     backend.rebuild(s)
@@ -305,26 +313,34 @@ fn main() {
         panic("hybrid_demo scene_init failed\n")
     }
     g_scene = &scene
+    g_world = &world
     scene_bind_world(&scene, &world)
     if (phys_init(PHYS_DEFAULT_TILE, 16, 16) == 0) {
         panic("hybrid_demo phys_init failed\n")
     }
+    if (gfx_init(FB_W, FB_H) == 0) {
+        panic("hybrid_demo gfx_init failed\n")
+    }
     if (seed_hybrid_scene(&scene) == 0) {
         panic("hybrid_demo seed failed\n")
     }
-    // Initial wall bake (sample map sync_applied → not dirty; rebuild explicitly).
     if (phys_rebuild(&scene) == 0) {
         panic("hybrid_demo phys_rebuild failed\n")
     }
 
-    // Bind player-ish entity into the owned World (nav later).
     val player = world_create(&world)
     if (player < 0) {
         panic("hybrid_demo world_create failed\n")
     }
-    world_set_transform3(&world, player, 2.5, 0.0, 2.5, 0.0, 0.0)
+    g_player = player
+    // Smoke starts near west border facing -X so held W walks into the wall.
+    if (nav_init(1.5, 2.5, 0.0 - 1.0, 0.0) == 0) {
+        panic("hybrid_demo nav_init failed\n")
+    }
+    nav_bind_keys(Scancode.W as i64, Scancode.A as i64, Scancode.S as i64, Scancode.D as i64)
+    nav_bind_camera()
+    nav_sync_world(&world, player)
 
-    // Events → bus; physics → TilePhysics; level → PhysLevelRunner path; graphics later.
     scene_set_hook(&scene, SCENE_HOOK_EVENTS, null)
     scene_set_hook(&scene, SCENE_HOOK_PHYSICS, null)
     scene_set_hook(&scene, SCENE_HOOK_LEVEL, null)
@@ -357,23 +373,31 @@ fn main() {
     if (ren_err != null || !ren.ok()) {
         panic("hybrid_demo CreateRenderer failed\n")
     }
+    val (tex, tex_err) = ren.create_streaming_texture(FB_W32, FB_H32)
+    if (tex_err != null || !tex.ok()) {
+        panic("hybrid_demo create_streaming_texture failed\n")
+    }
 
-    // Default CPU present path until a graphics backend binds SCENE_HOOK_GRAPHICS.
     r3d_set_present_backend(PRESENT_CPU)
 
     var platform = SdlPlatform(ev: make_event_buf(), quit: 0)
     var clock = core_timing_clock()
     var runner = DemoRunner(tag: 0)
-    // Prove replaceable EventBus + PhysicsBackend seams.
     var stock_bus = bus_default()
     var event_bus = stock_bus as EventBus
     event_bus.frame_begin()
     var stock_phys = phys_default()
     var phys_backend = stock_phys as PhysicsBackend
     phys_backend.step(&scene, 0.0)
+    var stock_nav = nav_default()
+    var nav_ctrl = stock_nav as NavController
+    var stock_gfx = gfx_default()
+    var gfx_backend = stock_gfx as GraphicsBackend
     app_reset_counters()
     bus_reset_dispatch_counts()
     phys_reset_stats()
+    nav_reset_stats()
+    gfx_reset_stats()
     poll_hits = 0
     sim_hits = 0
     present_hits = 0
@@ -384,10 +408,10 @@ fn main() {
     smoke_key_pushed = 0
     level_rebuild_hits = 0
     phys_step_hits = 0
+    gfx_present_hits = 0
 
-    print("hybrid_demo: scene + bus + level + physics; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
+    print("hybrid_demo: WASD nav + soft 3D; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
 
-    // Prove create/destroy before the frame loop (marks dirty → rebuild on first SIM).
     if (smoke != 0) {
         if (smoke_level_mutate(&scene) == 0) {
             panic("hybrid_demo level mutate failed\n")
@@ -395,7 +419,15 @@ fn main() {
         if (smoke_physics_resolve(&scene) == 0) {
             panic("hybrid_demo physics resolve failed\n")
         }
+        // Re-pose after resolve smoke (which may leave phys_out dirty).
+        nav_set_pose(1.5, 2.5, 0.0 - 1.0, 0.0)
+        nav_bind_camera()
+        nav_sync_world(&world, player)
     }
+
+    var pix: []u8
+    pix.ptr = gfx_fb_ptr()
+    pix.len = FB_BYTES
 
     var frames: i64 = 0
     var running: i64 = 1
@@ -405,10 +437,18 @@ fn main() {
             running = 0
             break
         }
-        // Shell present: clear only — real 2D/3D draw is a later leaf.
-        ren.set_draw_color(color(28, 32, 40, 255))
-        ren.clear()
-        ren.present()
+        // Soft 3D fb → window (minimal graphics path; PresentBackend later).
+        if (gfx_fb_ptr() != null) {
+            tex.update(pix)
+            ren.set_draw_color(color(28, 32, 40, 255))
+            ren.clear()
+            ren.draw_texture(tex)
+            ren.present()
+        } else {
+            ren.set_draw_color(color(28, 32, 40, 255))
+            ren.clear()
+            ren.present()
+        }
 
         frames = frames + 1
         if (smoke != 0 && frames >= SMOKE_FRAMES) {
@@ -492,10 +532,45 @@ fn main() {
         if (bus_dispatch_count(BUS_PHASE_RENDER) < SMOKE_FRAMES) {
             panic("hybrid_demo bus_dispatch RENDER short\n")
         }
+        // WASD nav: held W via bus walked into the west wall.
+        if (nav_keys() < 1) {
+            panic("hybrid_demo nav keys missing\n")
+        }
+        if (nav_moves() < 1) {
+            panic("hybrid_demo nav move missing\n")
+        }
+        if (nav_hits() < 1) {
+            panic("hybrid_demo nav wall hit missing\n")
+        }
+        if (nav_pos_x() >= 1.5) {
+            panic("hybrid_demo nav did not advance west\n")
+        }
+        if (nav_ok() == 0) {
+            panic("hybrid_demo nav not ready\n")
+        }
+        // Prove replaceable nav/gfx seams were exercised.
+        nav_ctrl.step(&scene, 0.0)
+        gfx_backend.present(&scene, 0.0)
+        if (gfx_present_hits < SMOKE_FRAMES) {
+            panic("hybrid_demo gfx present short\n")
+        }
+        if (gfx_presents() < 1) {
+            panic("hybrid_demo gfx presents empty\n")
+        }
+        if (gfx_cubes() < 1) {
+            panic("hybrid_demo gfx cubes missing\n")
+        }
+        if (gfx_walls() < 1) {
+            panic("hybrid_demo gfx walls missing\n")
+        }
+        if (gfx_ok() == 0) {
+            panic("hybrid_demo gfx not ready\n")
+        }
         print("hybrid_demo smoke ok\n")
     }
 
     print("hybrid_demo exit\n")
+    tex.destroy()
     ren.destroy()
     win.destroy()
     Quit()

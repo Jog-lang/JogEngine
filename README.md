@@ -95,7 +95,7 @@ cd examples/hybrid_demo
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 ```
 
-Tile/cube level host via `engine.scene` + `engine.bus` (INPUT→SIM→RENDER) + `engine.level` tile walls + `engine.physics` collision/resolve. Graphics PresentBackend later. Not Dust2.
+Tile/cube level host via `engine.scene` + bus + level + physics + WASD `engine.nav` + soft `engine.graphics`. Full PresentBackend later. Not Dust2.
 
 
 ## Library check

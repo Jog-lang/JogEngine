@@ -1,0 +1,224 @@
+// Minimal scene graphics present (JOG-256).
+// Soft-mesh cube/tile view over engine.scene; full PresentBackend is JOG-259.
+// Gated by SCENE_HOOK_GRAPHICS at the demo call site (scene cannot import here).
+// Replaceable via GraphicsBackend. No Dust2 types. Scalar APIs only.
+
+import jog_engine.engine.scene
+import jog_engine.engine.level
+import jog_engine.engine.render3d
+
+val GFX_DEFAULT_FB_W: i64 = 160
+val GFX_DEFAULT_FB_H: i64 = 100
+val GFX_CLEAR_ARGB: i64 = 4279374356
+val GFX_FLOOR_ARGB: i64 = 4281545523
+val GFX_CUBE_HALF: f64 = 0.28
+val GFX_WALL_HALF: f64 = 0.48
+val GFX_WALL_DRAW_CAP: i64 = 24
+val GFX_WALL_NEAR: f64 = 5.0
+
+var gfx_fb: *byte = null
+var gfx_fb_w: i64 = 0
+var gfx_fb_h: i64 = 0
+var gfx_ready: i64 = 0
+var gfx_present_count: i64 = 0
+var gfx_cubes_drawn: i64 = 0
+var gfx_walls_drawn: i64 = 0
+var gfx_depth: *byte = null
+
+// Replaceable seam — SoftGraphics is the stock CPU soft-mesh path.
+interface struct GraphicsBackend {
+    fn present(s: *Scene, dt: f64)
+}
+
+fn gfx_init(fb_w: i64, fb_h: i64): i64 {
+    var w = fb_w
+    var h = fb_h
+    if (w < 16) {
+        w = GFX_DEFAULT_FB_W
+    }
+    if (h < 16) {
+        h = GFX_DEFAULT_FB_H
+    }
+    gfx_fb = alloc(w * h * 4)
+    if (gfx_fb == null) {
+        return 0
+    }
+    gfx_depth = alloc(w * 4)
+    if (gfx_depth == null) {
+        return 0
+    }
+    gfx_fb_w = w
+    gfx_fb_h = h
+    r3d_softmesh_init_checker()
+    r3d_bind_depth(gfx_depth, w)
+    r3d_set_present_backend(PRESENT_CPU)
+    gfx_present_count = 0
+    gfx_cubes_drawn = 0
+    gfx_walls_drawn = 0
+    gfx_ready = 1
+    return 1
+}
+
+fn gfx_ok(): i64 {
+    return gfx_ready
+}
+
+fn gfx_fb_ptr(): *byte {
+    return gfx_fb
+}
+
+fn gfx_fb_width(): i64 {
+    return gfx_fb_w
+}
+
+fn gfx_fb_height(): i64 {
+    return gfx_fb_h
+}
+
+fn gfx_presents(): i64 {
+    return gfx_present_count
+}
+
+fn gfx_cubes(): i64 {
+    return gfx_cubes_drawn
+}
+
+fn gfx_walls(): i64 {
+    return gfx_walls_drawn
+}
+
+fn gfx_reset_stats() {
+    gfx_present_count = 0
+    gfx_cubes_drawn = 0
+    gfx_walls_drawn = 0
+}
+
+fn gfx_clear_fb(argb: i64) {
+    if (gfx_fb == null) {
+        return
+    }
+    val n = gfx_fb_w * gfx_fb_h
+    var i: i64 = 0
+    while (i < n) {
+        val off = i * 4
+        gfx_fb[off] = argb & 255
+        gfx_fb[off + 1] = (argb >> 8) & 255
+        gfx_fb[off + 2] = (argb >> 16) & 255
+        gfx_fb[off + 3] = (argb >> 24) & 255
+        i = i + 1
+    }
+}
+
+// Soft sky/floor split — cheap stand-in until DDA walls (JOG-259).
+fn gfx_fill_horizon() {
+    if (gfx_fb == null) {
+        return
+    }
+    val mid = gfx_fb_h / 2
+    var y: i64 = 0
+    while (y < gfx_fb_h) {
+        var argb = GFX_CLEAR_ARGB
+        if (y >= mid) {
+            argb = GFX_FLOOR_ARGB
+        }
+        var x: i64 = 0
+        while (x < gfx_fb_w) {
+            val off = (y * gfx_fb_w + x) * 4
+            gfx_fb[off] = argb & 255
+            gfx_fb[off + 1] = (argb >> 8) & 255
+            gfx_fb[off + 2] = (argb >> 16) & 255
+            gfx_fb[off + 3] = (argb >> 24) & 255
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
+
+fn gfx_clear_depth() {
+    if (gfx_depth == null) {
+        return
+    }
+    var x: i64 = 0
+    while (x < gfx_fb_w) {
+        r3d_depth_put_col(x, 1000000)
+        x = x + 1
+    }
+}
+
+// Draw solid tiles near the camera as soft-mesh cubes (tile 3D view).
+fn gfx_draw_wall_tiles(s: *Scene) {
+    if (s == null || scene_ok(s) == 0) {
+        return
+    }
+    val w = scene_map_w(s)
+    val h = scene_map_h(s)
+    val camx = r3d_cam_x()
+    val camy = r3d_cam_y()
+    var drawn: i64 = 0
+    var ty: i64 = 0
+    while (ty < h) {
+        var tx: i64 = 0
+        while (tx < w) {
+            if (level_solid(s, tx, ty) != 0) {
+                val cx = (tx as f64) + 0.5
+                val cy = (ty as f64) + 0.5
+                val dx = cx - camx
+                val dy = cy - camy
+                if (dx * dx + dy * dy <= GFX_WALL_NEAR * GFX_WALL_NEAR) {
+                    r3d_softmesh_draw_at(gfx_fb, gfx_fb_w, gfx_fb_h, cx, cy, GFX_WALL_HALF, 0.0)
+                    drawn = drawn + 1
+                    if (drawn >= GFX_WALL_DRAW_CAP) {
+                        gfx_walls_drawn = gfx_walls_drawn + drawn
+                        return
+                    }
+                }
+            }
+            tx = tx + 1
+        }
+        ty = ty + 1
+    }
+    gfx_walls_drawn = gfx_walls_drawn + drawn
+}
+
+// Scene cube props: Transform uses (x, height, z); softmesh floor is (x, z).
+fn gfx_draw_scene_cubes(s: *Scene) {
+    if (s == null) {
+        return
+    }
+    val n = scene_cube_count(s)
+    var i: i64 = 0
+    while (i < n) {
+        val cx = scene_cube_x(s, i)
+        val cz = scene_cube_z(s, i)
+        r3d_softmesh_draw_at(gfx_fb, gfx_fb_w, gfx_fb_h, cx, cz, GFX_CUBE_HALF, 0.35)
+        i = i + 1
+    }
+    gfx_cubes_drawn = gfx_cubes_drawn + n
+}
+
+// Present scene into the CPU fb. Caller blits via SDL texture.
+fn gfx_present(s: *Scene, dt: f64) {
+    if (gfx_ready == 0 || s == null) {
+        return
+    }
+    if (scene_has_hook(s, SCENE_HOOK_GRAPHICS) == 0) {
+        return
+    }
+    gfx_fill_horizon()
+    gfx_clear_depth()
+    gfx_draw_wall_tiles(s)
+    gfx_draw_scene_cubes(s)
+    gfx_present_count = gfx_present_count + 1
+}
+
+struct SoftGraphics {
+    tag: i64
+}
+
+fn *SoftGraphics.present(s: *Scene, dt: f64) {
+    gfx_present(s, dt)
+}
+
+fn gfx_default(): SoftGraphics {
+    return SoftGraphics(tag: 0)
+}

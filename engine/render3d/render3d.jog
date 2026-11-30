@@ -39,6 +39,14 @@ fn r3d_bind_camera(px: f64, py: f64, dx: f64, dy: f64, plx: f64, ply: f64, pitch
     r3d_cam_pitch = pitch
 }
 
+fn r3d_cam_x(): f64 {
+    return r3d_cam_pos_x
+}
+
+fn r3d_cam_y(): f64 {
+    return r3d_cam_pos_y
+}
+
 fn r3d_bind_depth(buf: *byte, fb_w: i64) {
     r3d_depth_buf = buf
     r3d_depth_fb_w = fb_w

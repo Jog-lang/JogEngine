@@ -15,6 +15,8 @@ export engine.scene
 export engine.bus
 export engine.level
 export engine.physics
+export engine.nav
+export engine.graphics
 export engine.jobs
 export engine.assets
 export engine.msg
