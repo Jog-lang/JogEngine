@@ -1,0 +1,234 @@
+// 2D map overlay + mouse-lock policy (JOG-257).
+// M toggles a top-down view of engine.level tiles on the shared scene.
+// When open: unlock mouse (relative off); when closed: re-lock for 3D play.
+// Click edit is JOG-258. No Dust2. Scalar APIs only.
+
+import jog_engine.engine.scene
+import jog_engine.engine.level
+
+val MAPUI_WALL_ARGB: i64 = 4284901119
+val MAPUI_FLOOR_ARGB: i64 = 4281545523
+val MAPUI_EMPTY_ARGB: i64 = 4279374356
+val MAPUI_PLAYER_ARGB: i64 = 4294956800
+val MAPUI_PANEL_ARGB: i64 = 4278190080
+val MAPUI_BORDER_ARGB: i64 = 4286611584
+
+var mapui_ready: i64 = 0
+var mapui_open: i64 = 0
+var mapui_sc_toggle: i64 = 0
+var mapui_key_was_down: i64 = 0
+var mapui_toggle_count: i64 = 0
+var mapui_open_count: i64 = 0
+var mapui_close_count: i64 = 0
+var mapui_draw_count: i64 = 0
+var mapui_cell: i64 = 5
+var mapui_origin_x: i64 = 8
+var mapui_origin_y: i64 = 8
+
+// Replaceable seam — demos may swap; DefaultMapUi is stock.
+interface struct MapUiController {
+    fn on_key(scancode: i64, down: i64)
+    fn visible(): i64
+    fn wants_mouse_lock(): i64
+}
+
+fn mapui_init(): i64 {
+    mapui_open = 0
+    mapui_key_was_down = 0
+    mapui_toggle_count = 0
+    mapui_open_count = 0
+    mapui_close_count = 0
+    mapui_draw_count = 0
+    mapui_cell = 5
+    mapui_origin_x = 8
+    mapui_origin_y = 8
+    mapui_ready = 1
+    return 1
+}
+
+fn mapui_ok(): i64 {
+    return mapui_ready
+}
+
+fn mapui_bind_toggle_key(sc: i64) {
+    mapui_sc_toggle = sc
+}
+
+fn mapui_set_layout(origin_x: i64, origin_y: i64, cell: i64) {
+    mapui_origin_x = origin_x
+    mapui_origin_y = origin_y
+    if (cell < 2) {
+        mapui_cell = 2
+    } else {
+        mapui_cell = cell
+    }
+}
+
+fn mapui_visible(): i64 {
+    return mapui_open
+}
+
+// 1 → relative mouse on (3D); 0 → unlocked cursor (map open).
+fn mapui_wants_mouse_lock(): i64 {
+    if (mapui_open != 0) {
+        return 0
+    }
+    return 1
+}
+
+fn mapui_toggles(): i64 {
+    return mapui_toggle_count
+}
+
+fn mapui_opens(): i64 {
+    return mapui_open_count
+}
+
+fn mapui_closes(): i64 {
+    return mapui_close_count
+}
+
+fn mapui_draws(): i64 {
+    return mapui_draw_count
+}
+
+fn mapui_reset_stats() {
+    mapui_toggle_count = 0
+    mapui_open_count = 0
+    mapui_close_count = 0
+    mapui_draw_count = 0
+}
+
+fn mapui_set_open(on: i64) {
+    var next = 0
+    if (on != 0) {
+        next = 1
+    }
+    if (next == mapui_open) {
+        return
+    }
+    mapui_open = next
+    mapui_toggle_count = mapui_toggle_count + 1
+    if (mapui_open != 0) {
+        mapui_open_count = mapui_open_count + 1
+    } else {
+        mapui_close_count = mapui_close_count + 1
+    }
+}
+
+fn mapui_toggle() {
+    if (mapui_open != 0) {
+        mapui_set_open(0)
+    } else {
+        mapui_set_open(1)
+    }
+}
+
+// Edge-triggered toggle on bound key down (ignores key-up / repeats while held).
+fn mapui_on_key(scancode: i64, down: i64) {
+    if (scancode != mapui_sc_toggle) {
+        return
+    }
+    if (down != 0) {
+        if (mapui_key_was_down == 0) {
+            mapui_toggle()
+        }
+        mapui_key_was_down = 1
+    } else {
+        mapui_key_was_down = 0
+    }
+}
+
+fn mapui_put_px(fb: *byte, fb_w: i64, fb_h: i64, x: i64, y: i64, argb: i64) {
+    if (fb == null || x < 0 || y < 0 || x >= fb_w || y >= fb_h) {
+        return
+    }
+    val off = (y * fb_w + x) * 4
+    fb[off] = argb & 255
+    fb[off + 1] = (argb >> 8) & 255
+    fb[off + 2] = (argb >> 16) & 255
+    fb[off + 3] = (argb >> 24) & 255
+}
+
+fn mapui_fill_rect(fb: *byte, fb_w: i64, fb_h: i64, x: i64, y: i64, w: i64, h: i64, argb: i64) {
+    var yy = y
+    while (yy < y + h) {
+        var xx = x
+        while (xx < x + w) {
+            mapui_put_px(fb, fb_w, fb_h, xx, yy, argb)
+            xx = xx + 1
+        }
+        yy = yy + 1
+    }
+}
+
+// Top-down overlay of shared level tiles + player marker. No-op when closed.
+fn mapui_draw(s: *Scene, fb: *byte, fb_w: i64, fb_h: i64, player_x: f64, player_y: f64) {
+    if (mapui_ready == 0 || mapui_open == 0 || s == null || fb == null) {
+        return
+    }
+    if (scene_ok(s) == 0) {
+        return
+    }
+    val mw = scene_map_w(s)
+    val mh = scene_map_h(s)
+    val cell = mapui_cell
+    val ox = mapui_origin_x
+    val oy = mapui_origin_y
+    // Panel backdrop
+    mapui_fill_rect(fb, fb_w, fb_h, ox - 2, oy - 2, mw * cell + 4, mh * cell + 4, MAPUI_PANEL_ARGB)
+    mapui_fill_rect(fb, fb_w, fb_h, ox - 1, oy - 1, mw * cell + 2, mh * cell + 2, MAPUI_BORDER_ARGB)
+
+    var ty: i64 = 0
+    while (ty < mh) {
+        var tx: i64 = 0
+        while (tx < mw) {
+            val tid = level_get(s, tx, ty)
+            var argb = MAPUI_EMPTY_ARGB
+            if (tid == LEVEL_TILE_FLOOR) {
+                argb = MAPUI_FLOOR_ARGB
+            }
+            if (tid == LEVEL_TILE_WALL) {
+                argb = MAPUI_WALL_ARGB
+            }
+            mapui_fill_rect(fb, fb_w, fb_h, ox + tx * cell, oy + ty * cell, cell, cell, argb)
+            tx = tx + 1
+        }
+        ty = ty + 1
+    }
+
+    // Player marker (floor-plane coords → tile center).
+    val px = (player_x as i64)
+    val py = (player_y as i64)
+    if (px >= 0 && py >= 0 && px < mw && py < mh) {
+        val mx = ox + px * cell + cell / 4
+        val my = oy + py * cell + cell / 4
+        val ms = cell / 2
+        if (ms < 1) {
+            mapui_put_px(fb, fb_w, fb_h, ox + px * cell, oy + py * cell, MAPUI_PLAYER_ARGB)
+        } else {
+            mapui_fill_rect(fb, fb_w, fb_h, mx, my, ms, ms, MAPUI_PLAYER_ARGB)
+        }
+    }
+    mapui_draw_count = mapui_draw_count + 1
+}
+
+struct DefaultMapUi {
+    tag: i64
+}
+
+fn *DefaultMapUi.on_key(scancode: i64, down: i64) {
+    mapui_on_key(scancode, down)
+}
+
+fn *DefaultMapUi.visible(): i64 {
+    return mapui_visible()
+}
+
+fn *DefaultMapUi.wants_mouse_lock(): i64 {
+    return mapui_wants_mouse_lock()
+}
+
+fn mapui_default(): DefaultMapUi {
+    return DefaultMapUi(tag: 0)
+}

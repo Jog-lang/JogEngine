@@ -95,7 +95,7 @@ cd examples/hybrid_demo
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 ```
 
-Tile/cube level host via `engine.scene` + bus + level + physics + WASD `engine.nav` + soft `engine.graphics`. Full PresentBackend later. Not Dust2.
+Tile/cube level host via scene + bus + level + physics + WASD nav + soft graphics + M map overlay. Click edit / PresentBackend later. Not Dust2.
 
 
 ## Library check

@@ -1,6 +1,6 @@
-// Hybrid demo: scene + bus + level + physics + WASD nav + soft 3D view (JOG-252…256).
-// INPUT KEY → nav → phys_try_move_*; PRESENT → gfx soft cubes/tiles.
-// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD walk into a wall).
+// Hybrid demo: scene + bus + level + physics + WASD + soft 3D + M map (JOG-252…257).
+// INPUT KEY → nav / mapui; PRESENT → gfx + optional 2D map overlay; mouse unlock while map open.
+// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD wall hit + M map toggle).
 import jog_sdl.sdl
 import jog_engine.engine.core
 import jog_engine.engine.world
@@ -11,6 +11,7 @@ import jog_engine.engine.level
 import jog_engine.engine.physics
 import jog_engine.engine.nav
 import jog_engine.engine.graphics
+import jog_engine.engine.mapui
 import jog_engine.engine.jobs
 import jog_engine.engine.msg
 import jog_engine.engine.render3d
@@ -48,6 +49,8 @@ var smoke_key_pushed: i64 = 0
 var level_rebuild_hits: i64 = 0
 var phys_step_hits: i64 = 0
 var gfx_present_hits: i64 = 0
+var smoke_map_pushed: i64 = 0
+var mouse_lock: i64 = 0
 
 fn wants_smoke(): i64 {
     val p = getenv(c"JOGENGINE_HYBRID_SMOKE")
@@ -94,7 +97,7 @@ fn *SdlPlatform.should_quit(): i64 {
     return self.quit
 }
 
-// BusRunner — KEY → nav; counts phase hits; honors QUIT.
+// BusRunner — KEY → nav + mapui; counts phase hits; honors QUIT.
 struct DemoBusRunner {
     tag: i64
 }
@@ -104,6 +107,7 @@ fn *DemoBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, 
         bus_input_seen = bus_input_seen + 1
         if (ty == BUS_EV_KEY) {
             nav_on_key(a, b)
+            mapui_on_key(a, b)
         }
     }
     if (phase == BUS_PHASE_SIM) {
@@ -137,10 +141,18 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
         if (g_scene != null) {
             scene_events_begin(g_scene)
         }
-        // Smoke: hold W via bus (sticky nav key state).
+        // Smoke: hold W via bus; later edge-toggle M to open the map.
         if (smoke_key_pushed == 0) {
             bus_push_key(Scancode.W as i64, 1)
             smoke_key_pushed = 1
+        }
+        if (smoke_map_pushed == 0 && poll_hits >= 10) {
+            bus_push_key(Scancode.M as i64, 1)
+            smoke_map_pushed = 1
+        }
+        if (smoke_map_pushed == 1 && poll_hits >= 12) {
+            bus_push_key(Scancode.M as i64, 0)
+            smoke_map_pushed = 2
         }
         bus_dispatch(BUS_PHASE_INPUT, bus_runner as BusRunner)
         return
@@ -156,10 +168,12 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
                 phys_step(g_scene, dt)
                 phys_step_hits = phys_step_hits + 1
             }
-            // WASD → phys_try_move_* (nav reads sticky keys from bus).
-            nav_step(g_scene, dt)
-            if (g_world != null) {
-                nav_sync_world(g_world, g_player)
+            // WASD → phys while map closed (map owns the cursor when open).
+            if (mapui_visible() == 0) {
+                nav_step(g_scene, dt)
+                if (g_world != null) {
+                    nav_sync_world(g_world, g_player)
+                }
             }
             scene_level_rebuild(g_scene)
             var level_runner = DemoLevelRunner(tag: 0)
@@ -176,6 +190,7 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
             if (scene_has_hook(g_scene, SCENE_HOOK_GRAPHICS) != 0) {
                 gfx_present(g_scene, dt)
                 gfx_present_hits = gfx_present_hits + 1
+                mapui_draw(g_scene, gfx_fb_ptr(), gfx_fb_width(), gfx_fb_height(), nav_pos_x(), nav_pos_y())
             }
             scene_events_end(g_scene)
         }
@@ -321,6 +336,12 @@ fn main() {
     if (gfx_init(FB_W, FB_H) == 0) {
         panic("hybrid_demo gfx_init failed\n")
     }
+    if (mapui_init() == 0) {
+        panic("hybrid_demo mapui_init failed\n")
+    }
+    mapui_bind_toggle_key(Scancode.M as i64)
+    // 16×16 map @ 5px → 80×80 panel fits in 160×100 fb.
+    mapui_set_layout(8, 8, 5)
     if (seed_hybrid_scene(&scene) == 0) {
         panic("hybrid_demo seed failed\n")
     }
@@ -393,11 +414,14 @@ fn main() {
     var nav_ctrl = stock_nav as NavController
     var stock_gfx = gfx_default()
     var gfx_backend = stock_gfx as GraphicsBackend
+    var stock_map = mapui_default()
+    var map_ctrl = stock_map as MapUiController
     app_reset_counters()
     bus_reset_dispatch_counts()
     phys_reset_stats()
     nav_reset_stats()
     gfx_reset_stats()
+    mapui_reset_stats()
     poll_hits = 0
     sim_hits = 0
     present_hits = 0
@@ -406,11 +430,15 @@ fn main() {
     bus_render_seen = 0
     bus_quit = 0
     smoke_key_pushed = 0
+    smoke_map_pushed = 0
     level_rebuild_hits = 0
     phys_step_hits = 0
     gfx_present_hits = 0
+    // FPS-style lock while map closed; unlock when M opens the overlay.
+    mouse_lock = 1
+    win.set_relative_mouse(true)
 
-    print("hybrid_demo: WASD nav + soft 3D; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
+    print("hybrid_demo: WASD + soft 3D + M map; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
 
     if (smoke != 0) {
         if (smoke_level_mutate(&scene) == 0) {
@@ -437,7 +465,18 @@ fn main() {
             running = 0
             break
         }
-        // Soft 3D fb → window (minimal graphics path; PresentBackend later).
+        // Apply mouse lock policy from mapui (unlock while overlay open).
+        val want_lock = mapui_wants_mouse_lock()
+        if (want_lock != mouse_lock) {
+            if (want_lock != 0) {
+                win.set_relative_mouse(true)
+            } else {
+                win.set_relative_mouse(false)
+            }
+            mouse_lock = want_lock
+        }
+
+        // Soft 3D (+ map overlay) fb → window.
         if (gfx_fb_ptr() != null) {
             tex.update(pix)
             ren.set_draw_color(color(28, 32, 40, 255))
@@ -566,10 +605,45 @@ fn main() {
         if (gfx_ok() == 0) {
             panic("hybrid_demo gfx not ready\n")
         }
+        // M map overlay: toggled open via bus; mouse unlocked while visible.
+        if (mapui_ok() == 0) {
+            panic("hybrid_demo mapui not ready\n")
+        }
+        if (mapui_toggles() < 1) {
+            panic("hybrid_demo map toggle missing\n")
+        }
+        if (mapui_visible() == 0) {
+            panic("hybrid_demo map not open\n")
+        }
+        if (mapui_opens() < 1) {
+            panic("hybrid_demo map open count\n")
+        }
+        if (mapui_draws() < 1) {
+            panic("hybrid_demo map draw missing\n")
+        }
+        if (mapui_wants_mouse_lock() != 0) {
+            panic("hybrid_demo mouse still locked with map open\n")
+        }
+        if (mouse_lock != 0) {
+            panic("hybrid_demo mouse_lock flag stale\n")
+        }
+        // Toggle closed via controller seam, then reopen for leave-state clarity.
+        map_ctrl.on_key(Scancode.M as i64, 1)
+        map_ctrl.on_key(Scancode.M as i64, 0)
+        if (map_ctrl.visible() != 0) {
+            panic("hybrid_demo map close failed\n")
+        }
+        if (map_ctrl.wants_mouse_lock() == 0) {
+            panic("hybrid_demo mouse unlock policy after close\n")
+        }
+        if (mapui_closes() < 1) {
+            panic("hybrid_demo map close count\n")
+        }
         print("hybrid_demo smoke ok\n")
     }
 
     print("hybrid_demo exit\n")
+    win.set_relative_mouse(false)
     tex.destroy()
     ren.destroy()
     win.destroy()
