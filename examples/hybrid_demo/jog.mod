@@ -4,8 +4,8 @@ module hybrid_demo
 version 0.1.0
 root main.jog
 require jog_engine ../..
-# Path-require local JogSDL for Scancode.M (JogSDL #40 / 0.1.4); packed jogz follows merge.
-require jog_sdl ../../../JogSDL
+# Needs jog_sdl 0.1.4 (Scancode.M) — run scripts/pack-deps.sh from JogSDL with M.
+require jog_sdl ../../deps/jog_sdl-0.1.4.jogz
 link.linux SDL3
 libdir.linux ../../prefix/lib64
 libdir.linux ../../prefix/lib
