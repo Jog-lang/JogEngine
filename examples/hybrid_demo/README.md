@@ -1,6 +1,6 @@
 # hybrid_demo
 
-Tile/cube hybrid shell: bus, level, physics, WASD `engine.nav`, and soft-mesh `engine.graphics` (minimal 3D view; full PresentBackend later). Not Dust2.
+Tile/cube hybrid shell: bus, level, physics, WASD nav, soft 3D, and M→2D map overlay (`engine.mapui`) with mouse unlock. Not Dust2.
 
 ```bash
 export JOG=~/.local/bin/jog-v2
@@ -11,4 +11,4 @@ export LD_LIBRARY_PATH=../../prefix/lib64:../../prefix/lib:${LD_LIBRARY_PATH:-}
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 ```
 
-Expect `hybrid_demo smoke ok`. WASD → bus KEY → `nav_step` → `phys_try_move_*`; PRESENT → `gfx_present` soft cubes/tiles.
+Expect `hybrid_demo smoke ok`. M toggles map on shared `engine.level`; mouse relative off while open. Click edit later.
