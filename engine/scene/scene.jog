@@ -1,7 +1,7 @@
 // Hybrid tile/cube scene ownership (JOG-252).
 // Owns the level host: tile grid + cube prop slots + optional World bind.
 // Events (JOG-253) dispatch via engine.bus when SCENE_HOOK_EVENTS is set;
-// dynamic tiles (JOG-254); physics (JOG-255); nav+soft graphics (JOG-256); PresentBackend later.
+// dynamic tiles (JOG-254); physics (JOG-255); nav+soft graphics (JOG-256); PresentBackend (JOG-259).
 // Scalar/SoA only on the hot path (no struct returns).
 
 import jog_engine.engine.world
