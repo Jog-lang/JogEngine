@@ -148,8 +148,8 @@ flowchart TB
 
 | Seam | Stock | Notes |
 |---|---|---|
-| `PresentBackend` | `CpuPresent` / `VulkanPresent` | **Two methods only** (`present_2d` / `present_3d`). Begin/end are free helpers (`gfx_begin_frame` / `gfx_end_frame`) — extra iface methods next to `MapUiController` corrupt phase/Platform (JogCompiler Friction). |
-| `GraphicsBackend` | `SoftGraphics` → `gfx_present` | Hot path prefers `gfx_dispatch_present` (no per-frame iface cast). |
+| `PresentBackend` | `CpuPresent` / `VulkanPresent` | `begin_frame` / `present_2d` / `present_3d` / `end_frame`. Free helpers `gfx_begin_frame` / `gfx_end_frame` remain for non-iface call sites. |
+| `GraphicsBackend` | `SoftGraphics` → `gfx_present` | Hot path prefers `gfx_dispatch_present` (iface cast optional). |
 | Backend kind | `GFX_BACKEND_CPU` \| `VULKAN` | Vulkan-shaped stub still soft-draws until a real GPU bind. |
 
 `mapui` overlay ≠ `GFX_VIEW_2D`: overlay is a small panel on the 3D (or 2D) fb; view mode replaces the whole frame.

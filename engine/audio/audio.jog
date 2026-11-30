@@ -32,7 +32,7 @@ fn audio_shutdown() {
     if (audio_ready != 0 && audio_stream != null) {
         DestroyAudioStream(audio_stream)
     }
-    // Avoid `ptr = null` Friction — gate on audio_ready.
+    // Gate on audio_ready (device pointer may stay null until open).
     audio_ready = 0
     audio_queued_bytes = 0
 }
