@@ -1,6 +1,6 @@
 # hybrid_demo
 
-Tile/cube hybrid shell: bus, level, physics, WASD nav, PresentBackend CPU (DDA 3D / tiles 2D), and M→map click create/destroy walls. Not Dust2.
+Tile/cube hybrid shell: bus, level, physics, WASD nav, mouse look, PresentBackend CPU (DDA 3D / tiles 2D), and M→map click create/destroy walls. Not Dust2.
 
 ```bash
 export JOG=~/.local/bin/jog-v2
@@ -14,4 +14,4 @@ export LD_LIBRARY_PATH=../../prefix/lib64:../../prefix/lib:${LD_LIBRARY_PATH:-}
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 ```
 
-Expect `hybrid_demo smoke ok`. CPU PresentBackend DDA walls + soft cubes; M opens map (mouse unlock); left-click tiles to create/destroy walls — phys rebuilds live.
+Expect `hybrid_demo smoke ok`. CPU PresentBackend DDA walls + soft cubes; relative mouse look (yaw + pitch, clamped) while map closed; M opens map (mouse unlock); left-click tiles to create/destroy walls — phys rebuilds live.
