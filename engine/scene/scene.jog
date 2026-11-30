@@ -1,7 +1,7 @@
 // Hybrid tile/cube scene ownership (JOG-252).
 // Owns the level host: tile grid + cube prop slots + optional World bind.
 // Events (JOG-253) dispatch via engine.bus when SCENE_HOOK_EVENTS is set;
-// dynamic tiles via engine.level (JOG-254); physics via engine.physics (JOG-255); graphics later.
+// dynamic tiles (JOG-254); physics (JOG-255); nav+soft graphics (JOG-256); PresentBackend later.
 // Scalar/SoA only on the hot path (no struct returns).
 
 import jog_engine.engine.world
@@ -400,6 +400,8 @@ fn scene_level_rebuild(s: *Scene) {
     }
 }
 
+// Graphics hook gate — demos call engine.graphics gfx_present(s, dt) when bound
+// (same cycle-avoidance pattern as physics / level).
 fn scene_graphics_present(s: *Scene, dt: f64) {
     if (scene_has_hook(s, SCENE_HOOK_GRAPHICS) == 0) {
         return
