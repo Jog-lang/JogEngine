@@ -10,6 +10,8 @@
 //   but still draws CPU until a real GPU path binds. Gated by SCENE_HOOK_GRAPHICS.
 // Scalar APIs only. No Dust2.
 
+import std.bytes
+import std.math
 import jog_engine.engine.scene
 import jog_engine.engine.level
 import jog_engine.engine.render3d
@@ -56,13 +58,6 @@ interface struct PresentBackend {
 // Single-entry present that honors gfx_view (stock SoftGraphics → gfx_present).
 interface struct GraphicsBackend {
     fn present(s: *Scene, dt: f64)
-}
-
-fn gfx_abs(v: f64): f64 {
-    if (v < 0.0) {
-        return -v
-    }
-    return v
 }
 
 // Alloc ARGB fb + depth; bind soft-mesh checker + r3d depth. Defaults if dims tiny.
@@ -175,11 +170,7 @@ fn gfx_put_px(x: i64, y: i64, argb: i64) {
     if (gfx_fb == null || x < 0 || y < 0 || x >= gfx_fb_w || y >= gfx_fb_h) {
         return
     }
-    val off = (y * gfx_fb_w + x) * 4
-    gfx_fb[off] = argb & 255
-    gfx_fb[off + 1] = (argb >> 8) & 255
-    gfx_fb[off + 2] = (argb >> 16) & 255
-    gfx_fb[off + 3] = (argb >> 24) & 255
+    bytes.write_u32_le(gfx_fb, (y * gfx_fb_w + x) * 4, argb)
 }
 
 fn gfx_fill_rect(x: i64, y: i64, w: i64, h: i64, argb: i64) {
@@ -201,11 +192,7 @@ fn gfx_clear_fb(argb: i64) {
     val n = gfx_fb_w * gfx_fb_h
     var i: i64 = 0
     while (i < n) {
-        val off = i * 4
-        gfx_fb[off] = argb & 255
-        gfx_fb[off + 1] = (argb >> 8) & 255
-        gfx_fb[off + 2] = (argb >> 16) & 255
-        gfx_fb[off + 3] = (argb >> 24) & 255
+        bytes.write_u32_le(gfx_fb, i * 4, argb)
         i = i + 1
     }
 }
@@ -278,10 +265,10 @@ fn gfx_dda_walls_cam(s: *Scene, cam_x: f64, cam_y: f64) {
         var delta_dist_x = 1000000000.0
         var delta_dist_y = 1000000000.0
         if (ray_x != 0.0) {
-            delta_dist_x = gfx_abs(1.0 / ray_x)
+            delta_dist_x = f64_abs(1.0 / ray_x)
         }
         if (ray_y != 0.0) {
-            delta_dist_y = gfx_abs(1.0 / ray_y)
+            delta_dist_y = f64_abs(1.0 / ray_y)
         }
         var step_x: i64 = 0
         var step_y: i64 = 0

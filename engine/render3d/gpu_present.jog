@@ -1,5 +1,7 @@
 // SDL_GPU PresentBackend: ClaimWindow → swapchain clear/depth → textured mesh draw.
 // SPIR-V via Vulkan driver. CPU soft path remains the fallback oracle.
+import std.bytes
+import std.c
 import std.math
 import jog_engine.engine.assets
 import jog_sdl.sdl.gpu
@@ -29,9 +31,6 @@ var r3d_gpu_mesh_ready: i64 = 0
 // jog_f32_bits provided by JogCompiler runtime (Wave 1 Friction — no host libf32bits).
 extern {
     fn jog_f32_bits(d: f64): u32
-    fn fopen(path: *byte, mode: *byte): *byte
-    fn fwrite(ptr: *byte, size: u64, nmemb: u64, stream: *byte): u64
-    fn fclose(stream: *byte): i32
 }
 
 var r3d_gpu_dump_rgb: *byte = null
@@ -637,21 +636,21 @@ fn r3d_gpu_dump_ppm(path: *byte): i64 {
     if (r3d_gpu_dump_rgb == null) {
         r3d_gpu_dump_rgb = alloc(3)
     }
-    val f = fopen(path, c"wb")
+    val f = c.fopen(path as *const c.char, c"wb")
     if (f == null || r3d_gpu_dump_rgb == null) {
         UnmapGPUTransferBuffer(r3d_gpu_device, tbuf)
         ReleaseGPUTransferBuffer(r3d_gpu_device, tbuf)
         ReleaseGPUTexture(r3d_gpu_device, staging)
         return 0
     }
-    fwrite(c"P6\n", 1, 3, f)
+    c.fwrite(c"P6\n" as *const void, 1, 3, f!!)
     if (w == 960 && h == 540) {
-        fwrite(c"960 540\n255\n", 1, 12, f)
+        c.fwrite(c"960 540\n255\n" as *const void, 1, 12, f!!)
     } else {
         if (w == 640 && h == 360) {
-            fwrite(c"640 360\n255\n", 1, 12, f)
+            c.fwrite(c"640 360\n255\n" as *const void, 1, 12, f!!)
         } else {
-            fwrite(c"320 180\n255\n", 1, 12, f)
+            c.fwrite(c"320 180\n255\n" as *const void, 1, 12, f!!)
         }
     }
     val bgra = r3d_gpu_swapchain_fmt == GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
@@ -669,12 +668,12 @@ fn r3d_gpu_dump_ppm(path: *byte): i64 {
                 r3d_gpu_dump_rgb[1] = map[off + 1]
                 r3d_gpu_dump_rgb[2] = map[off + 2]
             }
-            fwrite(r3d_gpu_dump_rgb, 1, 3, f)
+            c.fwrite(r3d_gpu_dump_rgb as *const void, 1, 3, f!!)
             x = x + 1
         }
         y = y + 1
     }
-    fclose(f)
+    c.fclose(f!!)
     UnmapGPUTransferBuffer(r3d_gpu_device, tbuf)
     ReleaseGPUTransferBuffer(r3d_gpu_device, tbuf)
     ReleaseGPUTexture(r3d_gpu_device, staging)

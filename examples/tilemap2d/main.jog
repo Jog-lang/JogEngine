@@ -1,17 +1,14 @@
 // Top-down tilemap + sprites + UI (Phase 2).
 // WASD move; collide with solid tiles → MSG_CONTACT; UI bar at bottom.
 // Smoke: JOGENGINE_TILEMAP2D_SMOKE=1 (or true) exits after SMOKE_FRAMES.
+import std.bytes
+import std.os
 import jog_sdl.sdl
 import jog_engine.engine.time
 import jog_engine.engine.core
 import jog_engine.engine.msg
 import jog_engine.engine.collision
 import jog_engine.engine.render2d
-
-extern {
-    fn getenv(name: *byte): *byte
-    fn strcmp(a: *byte, b: *byte): i32
-}
 
 val WIN_W: i32 = 640
 val WIN_H: i32 = 400
@@ -32,24 +29,18 @@ val PLAYER_ID: i64 = 1
 val WALL_ID_BASE: i64 = 100
 
 fn wants_smoke(): i64 {
-    val p = getenv(c"JOGENGINE_TILEMAP2D_SMOKE")
-    if (p == null) {
+    val (v, ok) = os.env("JOGENGINE_TILEMAP2D_SMOKE")
+    if (!ok) {
         return 0
     }
-    if (strcmp(p, c"1") == 0) {
-        return 1
-    }
-    if (strcmp(p, c"true") == 0) {
+    if (v == "1" || v == "true") {
         return 1
     }
     return 0
 }
 
 fn poke32(p: *byte, off: i64, v: i64) {
-    p[off] = v & 255
-    p[off + 1] = (v >> 8) & 255
-    p[off + 2] = (v >> 16) & 255
-    p[off + 3] = (v >> 24) & 255
+    bytes.write_u32_le(p, off, v)
 }
 
 fn bake_atlas(pixels: *byte) {

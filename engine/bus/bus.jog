@@ -9,6 +9,8 @@
 // stays demo-owned (needs a BusRunner). Overflow drops oldest (bus_dropped++).
 // Chan/select later — frame ring until then (same interim as engine.msg). No Dust2.
 
+import std.bytes
+
 val BUS_PHASE_INPUT: i64 = 1
 val BUS_PHASE_SIM: i64 = 2
 val BUS_PHASE_RENDER: i64 = 3
@@ -63,26 +65,11 @@ interface struct EventBus {
 }
 
 fn bus_poke64(p: *byte, off: i64, v: i64) {
-    p[off] = v & 255
-    p[off + 1] = (v >> 8) & 255
-    p[off + 2] = (v >> 16) & 255
-    p[off + 3] = (v >> 24) & 255
-    p[off + 4] = (v >> 32) & 255
-    p[off + 5] = (v >> 40) & 255
-    p[off + 6] = (v >> 48) & 255
-    p[off + 7] = (v >> 56) & 255
+    bytes.write_u64_le(p, off, v)
 }
 
 fn bus_peek64(p: *byte, off: i64): i64 {
-    val b0 = p[off] & 255
-    val b1 = p[off + 1] & 255
-    val b2 = p[off + 2] & 255
-    val b3 = p[off + 3] & 255
-    val b4 = p[off + 4] & 255
-    val b5 = p[off + 5] & 255
-    val b6 = p[off + 6] & 255
-    val b7 = p[off + 7] & 255
-    return b0 + (b1 << 8) + (b2 << 16) + (b3 << 24) + (b4 << 32) + (b5 << 40) + (b6 << 48) + (b7 << 56)
+    return bytes.read_u64_le(p, off)
 }
 
 // Alloc ring once; bumps generation. Idempotent if buf already live.

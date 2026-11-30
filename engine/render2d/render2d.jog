@@ -1,6 +1,7 @@
 // Atlas + tilemap + sprite batch + UI (Phase 2).
 // Soft FB path: CPU blit into a streaming texture + draw_texture.
 // GPU-rect path: r2d_draw_texture_rect → Renderer.draw_texture_rect (Friction fixed, JogCompiler #43).
+import std.bytes
 import jog_sdl.sdl
 
 val R2D_SPRITE_CAP: i64 = 128
@@ -29,28 +30,11 @@ var r2d_fb_w: i64 = 0
 var r2d_fb_h: i64 = 0
 
 fn r2d_poke64(p: *byte, i: i64, v: i64) {
-    val off = i * 8
-    p[off] = v & 255
-    p[off + 1] = (v >> 8) & 255
-    p[off + 2] = (v >> 16) & 255
-    p[off + 3] = (v >> 24) & 255
-    p[off + 4] = (v >> 32) & 255
-    p[off + 5] = (v >> 40) & 255
-    p[off + 6] = (v >> 48) & 255
-    p[off + 7] = (v >> 56) & 255
+    bytes.write_u64_le(p, i * 8, v)
 }
 
 fn r2d_peek64(p: *byte, i: i64): i64 {
-    val off = i * 8
-    val b0 = p[off] & 255
-    val b1 = p[off + 1] & 255
-    val b2 = p[off + 2] & 255
-    val b3 = p[off + 3] & 255
-    val b4 = p[off + 4] & 255
-    val b5 = p[off + 5] & 255
-    val b6 = p[off + 6] & 255
-    val b7 = p[off + 7] & 255
-    return b0 + (b1 << 8) + (b2 << 16) + (b3 << 24) + (b4 << 32) + (b5 << 40) + (b6 << 48) + (b7 << 56)
+    return bytes.read_u64_le(p, i * 8)
 }
 
 fn r2d_atlas_init(tile_w: i32, tile_h: i32, cols: i32, rows: i32) {

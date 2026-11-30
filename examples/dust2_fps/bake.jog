@@ -1,4 +1,5 @@
 // Bake static wall AABBs + floor height grid from loaded OBJ (demo-local).
+import std.bytes
 import std.math
 import jog_engine.engine.assets
 import jog_engine.engine.collision
@@ -26,28 +27,11 @@ var bake_max_y: f64 = 0.0
 var bake_max_z: f64 = 0.0
 
 fn bake_poke64(p: *byte, i: i64, v: i64) {
-    val off = i * 8
-    p[off] = v & 255
-    p[off + 1] = (v >> 8) & 255
-    p[off + 2] = (v >> 16) & 255
-    p[off + 3] = (v >> 24) & 255
-    p[off + 4] = (v >> 32) & 255
-    p[off + 5] = (v >> 40) & 255
-    p[off + 6] = (v >> 48) & 255
-    p[off + 7] = (v >> 56) & 255
+    bytes.write_u64_le(p, i * 8, v)
 }
 
 fn bake_peek64(p: *byte, i: i64): i64 {
-    val off = i * 8
-    val b0 = p[off] & 255
-    val b1 = p[off + 1] & 255
-    val b2 = p[off + 2] & 255
-    val b3 = p[off + 3] & 255
-    val b4 = p[off + 4] & 255
-    val b5 = p[off + 5] & 255
-    val b6 = p[off + 6] & 255
-    val b7 = p[off + 7] & 255
-    return b0 + (b1 << 8) + (b2 << 16) + (b3 << 24) + (b4 << 32) + (b5 << 40) + (b6 << 48) + (b7 << 56)
+    return bytes.read_u64_le(p, i * 8)
 }
 
 fn bake_pokef(p: *byte, i: i64, v: f64) {
@@ -60,20 +44,6 @@ fn bake_pokef(p: *byte, i: i64, v: f64) {
 
 fn bake_peekf(p: *byte, i: i64): f64 {
     return (bake_peek64(p, i) as f64) * 1.0 / 1000.0
-}
-
-fn bake_fmin(a: f64, b: f64): f64 {
-    if (a < b) {
-        return a
-    }
-    return b
-}
-
-fn bake_fmax(a: f64, b: f64): f64 {
-    if (a > b) {
-        return a
-    }
-    return b
 }
 
 fn bake_compute_bounds() {
@@ -92,12 +62,12 @@ fn bake_compute_bounds() {
         val x = mesh_get_vx(i)
         val y = mesh_get_vy(i)
         val z = mesh_get_vz(i)
-        bake_min_x = bake_fmin(bake_min_x, x)
-        bake_min_y = bake_fmin(bake_min_y, y)
-        bake_min_z = bake_fmin(bake_min_z, z)
-        bake_max_x = bake_fmax(bake_max_x, x)
-        bake_max_y = bake_fmax(bake_max_y, y)
-        bake_max_z = bake_fmax(bake_max_z, z)
+        bake_min_x = minf(bake_min_x, x)
+        bake_min_y = minf(bake_min_y, y)
+        bake_min_z = minf(bake_min_z, z)
+        bake_max_x = maxf(bake_max_x, x)
+        bake_max_y = maxf(bake_max_y, y)
+        bake_max_z = maxf(bake_max_z, z)
         i = i + 1
     }
 }
@@ -197,12 +167,12 @@ fn bake_from_mesh(): i64 {
         if (len > 0.0001) {
             val inv = 1.0 / len
             val nnz = nz * inv
-            val minx = bake_fmin(ax, bake_fmin(bx, cx))
-            val maxx = bake_fmax(ax, bake_fmax(bx, cx))
-            val miny = bake_fmin(ay, bake_fmin(by, cy))
-            val maxy = bake_fmax(ay, bake_fmax(by, cy))
-            val minz = bake_fmin(az, bake_fmin(bz, cz))
-            val maxz = bake_fmax(az, bake_fmax(bz, cz))
+            val minx = minf(ax, minf(bx, cx))
+            val maxx = maxf(ax, maxf(bx, cx))
+            val miny = minf(ay, minf(by, cy))
+            val maxy = maxf(ay, maxf(by, cy))
+            val minz = minf(az, minf(bz, cz))
+            val maxz = maxf(az, maxf(bz, cz))
             if (nnz > 0.55) {
                 val hz = (az + bz + cz) / 3.0
                 val x0 = ((minx - bake_origin_x) / BAKE_CELL) as i64
