@@ -1,6 +1,6 @@
 // Dynamic tile level model (JOG-254).
 // Load / mutate / query tile walls over engine.scene. Replaceable; no Dust2.
-// SCENE_HOOK_LEVEL: dirty flush via LevelRunner (physics/editor later).
+// SCENE_HOOK_LEVEL: dirty flush via LevelRunner (PhysLevelRunner rebuilds collision).
 // Scalar APIs only (no struct returns on the hot path).
 
 import jog_engine.engine.scene
@@ -265,5 +265,5 @@ struct LevelNopRunner {
 }
 
 fn *LevelNopRunner.on_rebuild(s: *Scene, ud: *byte) {
-    // Intentionally empty — proves the hook path; physics fills this in JOG-255.
+    // Intentionally empty — smoke without a host; prefer PhysLevelRunner for collision.
 }

@@ -1,0 +1,272 @@
+// Replaceable tile physics (JOG-255).
+// Rebuild wall bodies from engine.level / scene tiles; resolve AABB/circle moves.
+// Lifts tilemap2d axis-separated tile resolve + collision-grid wall bake.
+// Swap via PhysicsBackend; stock TilePhysics. No Dust2 types.
+// Scalar APIs only (no struct returns on the hot path).
+
+import jog_engine.engine.scene
+import jog_engine.engine.level
+import jog_engine.engine.collision
+
+val PHYS_WALL_ID_BASE: i64 = 1000
+val PHYS_DEFAULT_TILE: f64 = 1.0
+
+// Package state — tile size in world units; collision grid mirrors the map.
+var phys_tile: f64 = 1.0
+var phys_ready: i64 = 0
+var phys_map_w: i64 = 0
+var phys_map_h: i64 = 0
+var phys_wall_bodies: i64 = 0
+var phys_rebuild_count: i64 = 0
+var phys_step_count: i64 = 0
+var phys_resolve_hits: i64 = 0
+var phys_contact_pairs: i64 = 0
+
+// Last try_move outputs (scalar — callers read after phys_try_move_*).
+var phys_out_x: f64 = 0.0
+var phys_out_y: f64 = 0.0
+var phys_out_hit: i64 = 0
+
+// Replaceable seam — demos may bind a custom impl; TilePhysics is the stock one.
+interface struct PhysicsBackend {
+    fn rebuild(s: *Scene)
+    fn step(s: *Scene, dt: f64)
+}
+
+fn phys_init(tile_size: f64, map_w: i64, map_h: i64): i64 {
+    var ts = tile_size
+    if (ts < 0.001) {
+        ts = PHYS_DEFAULT_TILE
+    }
+    var w = map_w
+    var h = map_h
+    if (w < 1) {
+        w = SCENE_DEFAULT_MAP_W
+    }
+    if (h < 1) {
+        h = SCENE_DEFAULT_MAP_H
+    }
+    phys_tile = ts
+    phys_map_w = w
+    phys_map_h = h
+    // One grid cell per tile — broadphase matches the solid map.
+    if (coll_init(ts, 0.0, 0.0, w, h) == 0) {
+        return 0
+    }
+    phys_wall_bodies = 0
+    phys_rebuild_count = 0
+    phys_step_count = 0
+    phys_resolve_hits = 0
+    phys_contact_pairs = 0
+    phys_ready = 1
+    return 1
+}
+
+fn phys_ok(): i64 {
+    return phys_ready
+}
+
+fn phys_tile_size(): f64 {
+    return phys_tile
+}
+
+fn phys_wall_count(): i64 {
+    return phys_wall_bodies
+}
+
+fn phys_rebuilds(): i64 {
+    return phys_rebuild_count
+}
+
+fn phys_steps(): i64 {
+    return phys_step_count
+}
+
+fn phys_hits(): i64 {
+    return phys_resolve_hits
+}
+
+fn phys_contacts(): i64 {
+    return phys_contact_pairs
+}
+
+fn phys_reset_stats() {
+    phys_rebuild_count = 0
+    phys_step_count = 0
+    phys_resolve_hits = 0
+    phys_contact_pairs = 0
+}
+
+fn phys_out_pos_x(): f64 {
+    return phys_out_x
+}
+
+fn phys_out_pos_y(): f64 {
+    return phys_out_y
+}
+
+fn phys_out_blocked(): i64 {
+    return phys_out_hit
+}
+
+// World → tile index (floor toward -inf for negative; maps stay non-negative).
+fn phys_world_to_tile(v: f64): i64 {
+    if (phys_tile <= 0.0) {
+        return 0
+    }
+    if (v < 0.0) {
+        return 0 - 1
+    }
+    return (v / phys_tile) as i64
+}
+
+fn phys_aabb_blocked(s: *Scene, x: f64, y: f64, w: f64, h: f64): i64 {
+    if (s == null || scene_ok(s) == 0) {
+        return 1
+    }
+    if (w <= 0.0 || h <= 0.0) {
+        return 0
+    }
+    val x0 = phys_world_to_tile(x)
+    val y0 = phys_world_to_tile(y)
+    // Inclusive max corner — last pixel/unit inside the box.
+    val x1 = phys_world_to_tile(x + w - 0.0001)
+    val y1 = phys_world_to_tile(y + h - 0.0001)
+    var ty = y0
+    while (ty <= y1) {
+        var tx = x0
+        while (tx <= x1) {
+            if (level_solid(s, tx, ty) != 0) {
+                return 1
+            }
+            tx = tx + 1
+        }
+        ty = ty + 1
+    }
+    return 0
+}
+
+fn phys_circle_blocked(s: *Scene, x: f64, y: f64, r: f64): i64 {
+    if (r <= 0.0) {
+        return 0
+    }
+    // Conservative AABB cover of the circle.
+    return phys_aabb_blocked(s, x - r, y - r, r * 1.0 * 2.0, r * 1.0 * 2.0)
+}
+
+// Axis-separated AABB move against solid tiles. Writes phys_out_*.
+// Returns 1 if any axis was blocked this attempt.
+fn phys_try_move_aabb(s: *Scene, x: f64, y: f64, w: f64, h: f64, dx: f64, dy: f64): i64 {
+    var nx = x
+    var ny = y
+    var hit: i64 = 0
+    if (phys_aabb_blocked(s, x + dx, y, w, h) == 0) {
+        nx = x + dx
+    } else {
+        hit = 1
+        phys_resolve_hits = phys_resolve_hits + 1
+    }
+    if (phys_aabb_blocked(s, nx, y + dy, w, h) == 0) {
+        ny = y + dy
+    } else {
+        hit = 1
+        phys_resolve_hits = phys_resolve_hits + 1
+    }
+    phys_out_x = nx
+    phys_out_y = ny
+    phys_out_hit = hit
+    return hit
+}
+
+fn phys_try_move_circle(s: *Scene, x: f64, y: f64, r: f64, dx: f64, dy: f64): i64 {
+    val hit = phys_try_move_aabb(s, x - r, y - r, r * 1.0 * 2.0, r * 1.0 * 2.0, dx, dy)
+    // try_move_aabb wrote box origin; restore circle center for callers.
+    phys_out_x = phys_out_x + r
+    phys_out_y = phys_out_y + r
+    return hit
+}
+
+// Bake solid tiles into engine.collision AABB grid (MSG_CONTACT broadphase).
+fn phys_rebuild(s: *Scene): i64 {
+    if (s == null || scene_ok(s) == 0) {
+        return 0
+    }
+    if (phys_ready == 0) {
+        if (phys_init(phys_tile, scene_map_w(s), scene_map_h(s)) == 0) {
+            return 0
+        }
+    }
+    // Remap if scene dims changed since init.
+    if (scene_map_w(s) != phys_map_w || scene_map_h(s) != phys_map_h) {
+        if (phys_init(phys_tile, scene_map_w(s), scene_map_h(s)) == 0) {
+            return 0
+        }
+    }
+    coll_grid_clear()
+    phys_wall_bodies = 0
+    val w = scene_map_w(s)
+    val h = scene_map_h(s)
+    var ty: i64 = 0
+    while (ty < h) {
+        var tx: i64 = 0
+        while (tx < w) {
+            if (level_solid(s, tx, ty) != 0) {
+                val id = PHYS_WALL_ID_BASE + ty * w + tx
+                val wx = (tx as f64) * phys_tile
+                val wy = (ty as f64) * phys_tile
+                if (coll_grid_insert_aabb(id, wx, wy, phys_tile, phys_tile) != 0) {
+                    phys_wall_bodies = phys_wall_bodies + 1
+                }
+            }
+            tx = tx + 1
+        }
+        ty = ty + 1
+    }
+    phys_rebuild_count = phys_rebuild_count + 1
+    return 1
+}
+
+// SIM tick — posts wall contacts when bodies were inserted by the host; dt reserved.
+fn phys_step(s: *Scene, dt: f64) {
+    if (s == null) {
+        return
+    }
+    if (scene_has_hook(s, SCENE_HOOK_PHYSICS) == 0) {
+        return
+    }
+    if (phys_ready == 0) {
+        return
+    }
+    phys_contact_pairs = coll_grid_query_pairs()
+    phys_step_count = phys_step_count + 1
+}
+
+// LevelRunner — dirty level flush rebuilds wall collision.
+struct PhysLevelRunner {
+    tag: i64
+}
+
+fn *PhysLevelRunner.on_rebuild(s: *Scene, ud: *byte) {
+    phys_rebuild(s)
+}
+
+fn phys_level_runner(): PhysLevelRunner {
+    return PhysLevelRunner(tag: 0)
+}
+
+// Stock PhysicsBackend — demos cast to PhysicsBackend for the replaceable seam.
+struct TilePhysics {
+    tag: i64
+}
+
+fn *TilePhysics.rebuild(s: *Scene) {
+    phys_rebuild(s)
+}
+
+fn *TilePhysics.step(s: *Scene, dt: f64) {
+    phys_step(s, dt)
+}
+
+fn phys_default(): TilePhysics {
+    return TilePhysics(tag: 0)
+}
