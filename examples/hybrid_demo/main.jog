@@ -412,11 +412,10 @@ fn main() {
         panic("hybrid_demo look_init failed\n")
     }
     // Configurable look: yaw/pitch sens + clamp; natural yaw (mouse right → turn right).
-    // Use -1.0 * k (neg f64 literals as args miscompile).
     look_set_sensitivity(0.003, 0.35)
-    look_set_pitch_limits(-1.0 * 85.0, 85.0)
+    look_set_pitch_limits(-85.0, 85.0)
     look_set_invert_yaw(0)
-    look_set_default_pitch(-1.0 * 18.0)
+    look_set_default_pitch(-18.0)
     mapui_bind_toggle_key(Scancode.M as i64)
     // 16×16 map @ 5px → 80×80 panel fits in 160×100 fb.
     mapui_set_layout(8, 8, 5)
@@ -738,11 +737,11 @@ fn main() {
         // Prove replaceable nav / GraphicsBackend / PresentBackend seams.
         nav_ctrl.step(&scene, 0.0)
         gfx_backend.present(&scene, 0.0)
-        gfx_begin_frame(&scene, 0.0)
         var stock_cpu = gfx_cpu_present()
         var present_backend = stock_cpu as PresentBackend
+        present_backend.begin_frame(&scene, 0.0)
         present_backend.present_3d(&scene, 0.0)
-        gfx_end_frame(&scene, 0.0)
+        present_backend.end_frame(&scene, 0.0)
         if (gfx_present_hits < SMOKE_FRAMES) {
             panic("hybrid_demo gfx present short\n")
         }
@@ -775,8 +774,9 @@ fn main() {
         gfx_set_backend(GFX_BACKEND_VULKAN)
         var vk = gfx_vulkan_present()
         var vk_pb = vk as PresentBackend
+        vk_pb.begin_frame(&scene, 0.0)
         vk_pb.present_3d(&scene, 0.0)
-        gfx_end_frame(&scene, 0.0)
+        vk_pb.end_frame(&scene, 0.0)
         if (gfx_backend_id() != GFX_BACKEND_VULKAN) {
             panic("hybrid_demo vulkan backend id\n")
         }

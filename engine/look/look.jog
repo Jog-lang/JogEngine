@@ -5,16 +5,15 @@
 // Polarity (JOG-261 defaults): mouse right (+dx) → turn right (positive yaw);
 //   mouse up (−dy, SDL) → look up (positive pitch). look_yaw_invert=1 restores
 //   JOG-260 inverted yaw. Pitch clamped to [min,max] (default ±85); default
-//   spawn pitch is slight look-down (−LOOK_DEFAULT_PITCH_MAG via *-1.0).
+//   spawn pitch is slight look-down (−LOOK_DEFAULT_PITCH_MAG).
 // Writes nav_rotate_yaw / nav_add_pitch / nav_bind_camera. Replaceable: LookController.
-// No Dust2. Avoid direct f64 compares of two negatives (compiler Friction).
+// No Dust2.
 
 import jog_engine.engine.nav
 
 val LOOK_DEFAULT_YAW_SENS: f64 = 0.003
 val LOOK_DEFAULT_PITCH_SENS: f64 = 0.35
 val LOOK_DEFAULT_PITCH_MAX: f64 = 85.0
-// Slight look-down magnitude (applied as -1.0 * mag; neg f64 literals miscompile).
 val LOOK_DEFAULT_PITCH_MAG: f64 = 18.0
 
 var look_ready: i64 = 0
@@ -34,9 +33,8 @@ var look_clamp_hits: i64 = 0
 fn look_init(): i64 {
     look_yaw_sens = LOOK_DEFAULT_YAW_SENS
     look_pitch_sens = LOOK_DEFAULT_PITCH_SENS
-    // Negate via *-1.0 (neg f64 global init / `0.0 - k` patterns are unreliable).
-    look_set_pitch_limits(-1.0 * LOOK_DEFAULT_PITCH_MAX, LOOK_DEFAULT_PITCH_MAX)
-    look_default_pitch = -1.0 * LOOK_DEFAULT_PITCH_MAG
+    look_set_pitch_limits(-LOOK_DEFAULT_PITCH_MAX, LOOK_DEFAULT_PITCH_MAX)
+    look_default_pitch = -LOOK_DEFAULT_PITCH_MAG
     look_yaw_invert = 0
     look_move_count = 0
     look_yaw_frames = 0
@@ -75,9 +73,7 @@ fn look_invert_yaw(): i64 {
 }
 
 fn look_set_pitch_limits(lo: f64, hi: f64) {
-    // (lo - hi) > 0 instead of lo > hi — direct f64 compares of signed values miscompile.
-    val lo_minus_hi = lo - hi
-    if (lo_minus_hi > 0.0) {
+    if (lo > hi) {
         look_pitch_min = hi
         look_pitch_max = lo
     } else {
@@ -148,16 +144,13 @@ fn look_pitch(): f64 {
 }
 
 fn look_clamp_pitch() {
-    // Prefer (a - b) ? 0 over a ? b — direct f64 compares of two negatives miscompile.
     var p = nav_pitch_get()
     var hit = 0
-    val over = p - look_pitch_max
-    if (over > 0.0) {
+    if (p > look_pitch_max) {
         p = look_pitch_max
         hit = 1
     }
-    val under = look_pitch_min - p
-    if (under > 0.0) {
+    if (p < look_pitch_min) {
         p = look_pitch_min
         hit = 1
     }
@@ -184,7 +177,7 @@ fn look_on_mouse_move(dx: i64, dy: i64) {
         val yaw_mag = dx_f * look_yaw_sens
         var yaw = yaw_mag
         if (look_yaw_invert != 0) {
-            yaw = -1.0 * yaw_mag
+            yaw = -yaw_mag
         }
         nav_rotate_yaw(yaw)
         look_yaw_frames = look_yaw_frames + 1
@@ -193,7 +186,7 @@ fn look_on_mouse_move(dx: i64, dy: i64) {
         // Mouse up (neg dy) → look up → positive pitch.
         val dy_f = dy as f64
         val pitch_mag = dy_f * look_pitch_sens
-        val dp = -1.0 * pitch_mag
+        val dp = -pitch_mag
         nav_add_pitch(dp)
         look_clamp_pitch()
         look_pitch_frames = look_pitch_frames + 1

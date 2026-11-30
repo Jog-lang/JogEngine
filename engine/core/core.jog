@@ -1,5 +1,5 @@
 // Frame phases + fixed timestep bookkeeping (Phase 1).
-// Scalar package state only — no struct returns on the hot path (bump OOM Friction).
+// Scalar package state on the hot path (prefer SoA / out-params over heavy aggregate returns).
 
 val PHASE_INIT: i64 = 0
 val PHASE_POLL: i64 = 1

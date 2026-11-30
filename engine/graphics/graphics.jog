@@ -4,15 +4,11 @@
 // Views: GFX_VIEW_3D = CPU DDA walls (level_solid) + soft-mesh scene cubes;
 //        GFX_VIEW_2D = full-frame top-down tiles (not the mapui corner overlay).
 // Camera comes from engine.render3d (nav/look bind). Own fb + per-column depth.
-// Hot path: gfx_present → gfx_dispatch_present (free fns; avoid per-frame iface cast).
-// Replaceable seams: PresentBackend (2 methods only — Friction with MapUiController),
+// Hot path: gfx_present → gfx_dispatch_present (free fns; iface cast optional).
+// Replaceable seams: PresentBackend (begin/present_2d/present_3d/end),
 //   GraphicsBackend.present, SoftGraphics stock. VulkanPresent is shape-compatible
 //   but still draws CPU until a real GPU path binds. Gated by SCENE_HOOK_GRAPHICS.
 // Scalar APIs only. No Dust2.
-//
-// PresentBackend is intentionally 2 methods (present_2d / present_3d).
-// Extra iface methods alongside MapUiController currently corrupt phase
-// dispatch / Platform (JogCompiler Friction — begin/end are free helpers).
 
 import jog_engine.engine.scene
 import jog_engine.engine.level
@@ -49,10 +45,12 @@ var gfx_dda_cols: i64 = 0
 var gfx_2d_tiles: i64 = 0
 var gfx_depth: *byte = null
 
-// Two-method present seam only (see package header Friction note).
+// Present seam: begin/end + 2D/3D draws (iface method indices fixed in JogCompiler).
 interface struct PresentBackend {
+    fn begin_frame(s: *Scene, dt: f64)
     fn present_2d(s: *Scene, dt: f64)
     fn present_3d(s: *Scene, dt: f64)
+    fn end_frame(s: *Scene, dt: f64)
 }
 
 // Single-entry present that honors gfx_view (stock SoftGraphics → gfx_present).
@@ -62,7 +60,7 @@ interface struct GraphicsBackend {
 
 fn gfx_abs(v: f64): f64 {
     if (v < 0.0) {
-        return 0.0 - v
+        return -v
     }
     return v
 }
@@ -427,7 +425,7 @@ fn gfx_draw_tiles_2d(s: *Scene) {
     gfx_2d_tiles = gfx_2d_tiles + drawn
 }
 
-// Free helpers (not PresentBackend methods) — clear depth / bump present count.
+// Free helpers mirror PresentBackend begin/end for non-iface call sites.
 fn gfx_begin_frame(s: *Scene, dt: f64) {
     gfx_clear_depth()
 }
@@ -440,6 +438,10 @@ struct CpuPresent {
     tag: i64
 }
 
+fn *CpuPresent.begin_frame(s: *Scene, dt: f64) {
+    gfx_begin_frame(s, dt)
+}
+
 fn *CpuPresent.present_2d(s: *Scene, dt: f64) {
     gfx_draw_tiles_2d(s)
 }
@@ -450,12 +452,20 @@ fn *CpuPresent.present_3d(s: *Scene, dt: f64) {
     gfx_draw_scene_cubes(s)
 }
 
+fn *CpuPresent.end_frame(s: *Scene, dt: f64) {
+    gfx_end_frame(s, dt)
+}
+
 fn gfx_cpu_present(): CpuPresent {
     return CpuPresent(tag: 0)
 }
 
 struct VulkanPresent {
     tag: i64
+}
+
+fn *VulkanPresent.begin_frame(s: *Scene, dt: f64) {
+    gfx_begin_frame(s, dt)
 }
 
 fn *VulkanPresent.present_2d(s: *Scene, dt: f64) {
@@ -466,6 +476,10 @@ fn *VulkanPresent.present_3d(s: *Scene, dt: f64) {
     gfx_clear_depth()
     gfx_dda_walls(s)
     gfx_draw_scene_cubes(s)
+}
+
+fn *VulkanPresent.end_frame(s: *Scene, dt: f64) {
+    gfx_end_frame(s, dt)
 }
 
 fn gfx_vulkan_present(): VulkanPresent {
