@@ -3,6 +3,7 @@
 // physics (x,y) and r3d camera; world Transform3 stores (x, height, y_floor).
 // Replaceable via NavController. No Dust2 types. Scalar APIs only.
 
+import std.math
 import jog_engine.engine.scene
 import jog_engine.engine.world
 import jog_engine.engine.physics
@@ -101,6 +102,32 @@ fn nav_set_pose(x: f64, y: f64, dir_x: f64, dir_y: f64) {
     nav_dir_y = dir_y
     nav_plane_x = 0.0 - dir_y * NAV_DEFAULT_PLANE
     nav_plane_y = dir_x * NAV_DEFAULT_PLANE
+}
+
+// Rotate view basis (dir + plane) by yaw radians (positive = turn left).
+fn nav_rotate_yaw(radians: f64) {
+    val c = cos(radians)
+    val s = sin(radians)
+    val dx = nav_dir_x
+    val dy = nav_dir_y
+    val px = nav_plane_x
+    val py = nav_plane_y
+    nav_dir_x = dx * c - dy * s
+    nav_dir_y = dx * s + dy * c
+    nav_plane_x = px * c - py * s
+    nav_plane_y = px * s + py * c
+}
+
+fn nav_pitch_get(): f64 {
+    return nav_pitch
+}
+
+fn nav_set_pitch(pitch: f64) {
+    nav_pitch = pitch
+}
+
+fn nav_add_pitch(delta: f64) {
+    nav_pitch = nav_pitch + delta
 }
 
 fn nav_pos_x(): f64 {

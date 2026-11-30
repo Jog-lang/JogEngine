@@ -1,4 +1,4 @@
-# Hybrid tile/cube demo — scene + bus + level + physics + WASD + PresentBackend CPU + map click-edit (JOG-252…259).
+# Hybrid tile/cube demo — scene + bus + level + physics + WASD + mouse look + PresentBackend CPU + map (JOG-252…260).
 # Not Dust2.
 module hybrid_demo
 version 0.1.0

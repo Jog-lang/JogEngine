@@ -1,0 +1,169 @@
+// Replaceable 3D mouse look (JOG-260).
+// Relative mouse → yaw (nav dir/plane) + pitch (horizon), when map closed / lock on.
+// Pitch clamped to configurable ±limit so look cannot flip/invert. No Dust2.
+
+import jog_engine.engine.nav
+
+val LOOK_DEFAULT_YAW_SENS: f64 = 0.003
+val LOOK_DEFAULT_PITCH_SENS: f64 = 0.35
+val LOOK_DEFAULT_PITCH_MAX: f64 = 85.0
+
+var look_ready: i64 = 0
+var look_yaw_sens: f64 = 0.003
+var look_pitch_sens: f64 = 0.35
+var look_pitch_min: f64 = 0.0
+var look_pitch_max: f64 = 0.0
+var look_move_count: i64 = 0
+var look_yaw_frames: i64 = 0
+var look_pitch_frames: i64 = 0
+var look_clamp_hits: i64 = 0
+
+fn look_init(): i64 {
+    look_yaw_sens = LOOK_DEFAULT_YAW_SENS
+    look_pitch_sens = LOOK_DEFAULT_PITCH_SENS
+    // Negate via *-1.0 (neg f64 global init / `0.0 - k` patterns are unreliable).
+    look_set_pitch_limits(-1.0 * LOOK_DEFAULT_PITCH_MAX, LOOK_DEFAULT_PITCH_MAX)
+    look_move_count = 0
+    look_yaw_frames = 0
+    look_pitch_frames = 0
+    look_clamp_hits = 0
+    look_ready = 1
+    return 1
+}
+
+fn look_ok(): i64 {
+    return look_ready
+}
+
+fn look_set_sensitivity(yaw_sens: f64, pitch_sens: f64) {
+    look_yaw_sens = yaw_sens
+    look_pitch_sens = pitch_sens
+    if (look_yaw_sens < 0.0) {
+        look_yaw_sens = 0.0
+    }
+    if (look_pitch_sens < 0.0) {
+        look_pitch_sens = 0.0
+    }
+}
+
+fn look_set_pitch_limits(lo: f64, hi: f64) {
+    if (lo > hi) {
+        look_pitch_min = hi
+        look_pitch_max = lo
+    } else {
+        look_pitch_min = lo
+        look_pitch_max = hi
+    }
+}
+
+fn look_yaw_sens_get(): f64 {
+    return look_yaw_sens
+}
+
+fn look_pitch_sens_get(): f64 {
+    return look_pitch_sens
+}
+
+fn look_pitch_min_get(): f64 {
+    return look_pitch_min
+}
+
+fn look_pitch_max_get(): f64 {
+    return look_pitch_max
+}
+
+fn look_moves(): i64 {
+    return look_move_count
+}
+
+fn look_yaw_frames_get(): i64 {
+    return look_yaw_frames
+}
+
+fn look_pitch_frames_get(): i64 {
+    return look_pitch_frames
+}
+
+fn look_clamps(): i64 {
+    return look_clamp_hits
+}
+
+fn look_reset_stats() {
+    look_move_count = 0
+    look_yaw_frames = 0
+    look_pitch_frames = 0
+    look_clamp_hits = 0
+}
+
+fn look_pitch(): f64 {
+    return nav_pitch_get()
+}
+
+fn look_clamp_pitch() {
+    // Prefer (a - b) ? 0 over a ? b — direct f64 compares of two negatives miscompile.
+    var p = nav_pitch_get()
+    var hit = 0
+    val over = p - look_pitch_max
+    if (over > 0.0) {
+        p = look_pitch_max
+        hit = 1
+    }
+    val under = look_pitch_min - p
+    if (under > 0.0) {
+        p = look_pitch_min
+        hit = 1
+    }
+    if (hit != 0) {
+        look_clamp_hits = look_clamp_hits + 1
+        nav_set_pitch(p)
+    }
+}
+
+// Bus MOUSE_MOVE / relative delta: dx → yaw, dy → pitch (SDL +Y down → look down).
+fn look_on_mouse_move(dx: i64, dy: i64) {
+    if (look_ok() == 0) {
+        return
+    }
+    if (dx == 0 && dy == 0) {
+        return
+    }
+    look_move_count = look_move_count + 1
+    if (dx != 0) {
+        val dx_f = dx as f64
+        val yaw_mag = dx_f * look_yaw_sens
+        val yaw = -1.0 * yaw_mag
+        nav_rotate_yaw(yaw)
+        look_yaw_frames = look_yaw_frames + 1
+    }
+    if (dy != 0) {
+        val dy_f = dy as f64
+        val pitch_mag = dy_f * look_pitch_sens
+        val dp = -1.0 * pitch_mag
+        nav_add_pitch(dp)
+        look_clamp_pitch()
+        look_pitch_frames = look_pitch_frames + 1
+    }
+    nav_bind_camera()
+}
+
+// Replaceable seam — demos may swap; DefaultLook is stock.
+interface struct LookController {
+    fn on_mouse_move(dx: i64, dy: i64)
+    fn pitch(): f64
+}
+
+struct DefaultLook {
+    tag: i64
+}
+
+fn *DefaultLook.on_mouse_move(dx: i64, dy: i64) {
+    look_on_mouse_move(dx, dy)
+}
+
+fn *DefaultLook.pitch(): f64 {
+    return look_pitch()
+}
+
+fn look_default(): DefaultLook {
+    return DefaultLook(tag: 0)
+}

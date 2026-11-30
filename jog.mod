@@ -16,6 +16,7 @@ export engine.bus
 export engine.level
 export engine.physics
 export engine.nav
+export engine.look
 export engine.graphics
 export engine.mapui
 export engine.jobs

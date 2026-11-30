@@ -1,6 +1,6 @@
-// Hybrid demo: scene + bus + level + physics + WASD + PresentBackend CPU + M map (JOG-252…259).
-// INPUT KEY/MOUSE → nav / mapui; PRESENT → interchangeable PresentBackend (CPU DDA / 2D).
-// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD + map click-edit + DDA present).
+// Hybrid demo: scene + bus + level + physics + WASD + mouse look + PresentBackend + M map (JOG-252…260).
+// INPUT KEY/MOUSE → nav / look / mapui; PRESENT → interchangeable PresentBackend (CPU DDA / 2D).
+// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD + look clamp + map click-edit + DDA present).
 import jog_sdl.sdl
 import jog_engine.engine.core
 import jog_engine.engine.world
@@ -10,6 +10,7 @@ import jog_engine.engine.bus
 import jog_engine.engine.level
 import jog_engine.engine.physics
 import jog_engine.engine.nav
+import jog_engine.engine.look
 import jog_engine.engine.graphics
 import jog_engine.engine.mapui
 import jog_engine.engine.jobs
@@ -51,6 +52,7 @@ var phys_step_hits: i64 = 0
 var gfx_present_hits: i64 = 0
 var smoke_map_pushed: i64 = 0
 var smoke_click_pushed: i64 = 0
+var smoke_look_pushed: i64 = 0
 var mouse_lock: i64 = 0
 val MOUSE_BTN_LEFT: i64 = 1
 
@@ -104,6 +106,15 @@ fn *SdlPlatform.poll_events() {
             bus_push_mouse(fx, fy, self.ev.mouse_button(), down)
         }
     }
+    // Relative look while map closed (mouse lock on). Drain SDL relative delta → bus.
+    if (mapui_wants_mouse_lock() != 0) {
+        val mouse = GetRelativeMouseDelta()
+        val dx = mouse.x as i64
+        val dy = mouse.y as i64
+        if (dx != 0 || dy != 0) {
+            bus_push_mouse_move(dx, dy)
+        }
+    }
     platform_quit = self.quit
 }
 
@@ -111,7 +122,7 @@ fn *SdlPlatform.should_quit(): i64 {
     return self.quit
 }
 
-// BusRunner — KEY/MOUSE → nav + mapui click-edit; counts phase hits; honors QUIT.
+// BusRunner — KEY/MOUSE → nav + look + mapui click-edit; counts phase hits; honors QUIT.
 struct DemoBusRunner {
     tag: i64
 }
@@ -122,6 +133,12 @@ fn *DemoBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, 
         if (ty == BUS_EV_KEY) {
             nav_on_key(a, b)
             mapui_on_key(a, b)
+        }
+        if (ty == BUS_EV_MOUSE_MOVE) {
+            // Relative look only while map closed (3D play / mouse lock).
+            if (mapui_wants_mouse_lock() != 0) {
+                look_on_mouse_move(a, b)
+            }
         }
         if (ty == BUS_EV_MOUSE) {
             // Left button down on open map → create/destroy wall (dirties level).
@@ -161,10 +178,20 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
         if (g_scene != null) {
             scene_events_begin(g_scene)
         }
-        // Smoke: hold W via bus; later edge-toggle M to open the map.
+        // Smoke: hold W via bus; mouse look while map closed; later M opens map.
         if (smoke_key_pushed == 0) {
             bus_push_key(Scancode.W as i64, 1)
             smoke_key_pushed = 1
+        }
+        // Relative look via bus while lock on: yaw + pitch past clamp.
+        if (smoke_look_pushed == 0 && poll_hits >= 4) {
+            bus_push_mouse_move(20, 0)
+            smoke_look_pushed = 1
+        }
+        if (smoke_look_pushed == 1 && poll_hits >= 6) {
+            // Large +Y (mouse down) → look down; past ±85 should clamp.
+            bus_push_mouse_move(0, 500)
+            smoke_look_pushed = 2
         }
         if (smoke_map_pushed == 0 && poll_hits >= 10) {
             bus_push_key(Scancode.M as i64, 1)
@@ -372,6 +399,12 @@ fn main() {
     if (mapui_init() == 0) {
         panic("hybrid_demo mapui_init failed\n")
     }
+    if (look_init() == 0) {
+        panic("hybrid_demo look_init failed\n")
+    }
+    // Configurable look: yaw/pitch sens + pitch clamp (~±85).
+    look_set_sensitivity(0.003, 0.35)
+    look_set_pitch_limits(-85.0, 85.0)
     mapui_bind_toggle_key(Scancode.M as i64)
     // 16×16 map @ 5px → 80×80 panel fits in 160×100 fb.
     mapui_set_layout(8, 8, 5)
@@ -446,6 +479,8 @@ fn main() {
     phys_backend.step(&scene, 0.0)
     var stock_nav = nav_default()
     var nav_ctrl = stock_nav as NavController
+    var stock_look = look_default()
+    var look_ctrl = stock_look as LookController
     var stock_gfx = gfx_default()
     var gfx_backend = stock_gfx as GraphicsBackend
     var stock_map = mapui_default()
@@ -454,6 +489,7 @@ fn main() {
     bus_reset_dispatch_counts()
     phys_reset_stats()
     nav_reset_stats()
+    look_reset_stats()
     gfx_reset_stats()
     mapui_reset_stats()
     poll_hits = 0
@@ -466,6 +502,7 @@ fn main() {
     smoke_key_pushed = 0
     smoke_map_pushed = 0
     smoke_click_pushed = 0
+    smoke_look_pushed = 0
     level_rebuild_hits = 0
     phys_step_hits = 0
     gfx_present_hits = 0
@@ -473,7 +510,7 @@ fn main() {
     mouse_lock = 1
     win.set_relative_mouse(true)
 
-    print("hybrid_demo: WASD + PresentBackend CPU + M map; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
+    print("hybrid_demo: WASD + mouse look + PresentBackend CPU + M map; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
 
     if (smoke != 0) {
         if (smoke_level_mutate(&scene) == 0) {
@@ -621,6 +658,35 @@ fn main() {
         }
         if (nav_ok() == 0) {
             panic("hybrid_demo nav not ready\n")
+        }
+        // Mouse look: yaw via bus + pitch clamp at configured max.
+        if (look_ok() == 0) {
+            panic("hybrid_demo look not ready\n")
+        }
+        if (look_moves() < 2) {
+            panic("hybrid_demo look moves missing\n")
+        }
+        if (look_yaw_frames_get() < 1) {
+            panic("hybrid_demo look yaw missing\n")
+        }
+        if (look_pitch_frames_get() < 1) {
+            panic("hybrid_demo look pitch missing\n")
+        }
+        if (look_clamps() < 1) {
+            panic("hybrid_demo look pitch clamp missing\n")
+        }
+        if (look_pitch() != look_pitch_min_get()) {
+            panic("hybrid_demo look pitch not at min clamp\n")
+        }
+        // Prove replaceable LookController seam (extra yaw).
+        val dir_x_before = nav_dir_x_get()
+        val dir_y_before = nav_dir_y_get()
+        look_ctrl.on_mouse_move(10, 0)
+        if (look_ctrl.pitch() != look_pitch()) {
+            panic("hybrid_demo look_ctrl pitch mismatch\n")
+        }
+        if (nav_dir_x_get() == dir_x_before && nav_dir_y_get() == dir_y_before) {
+            panic("hybrid_demo look_ctrl yaw noop\n")
         }
         // Prove replaceable nav / GraphicsBackend / PresentBackend seams.
         nav_ctrl.step(&scene, 0.0)
