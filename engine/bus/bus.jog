@@ -11,6 +11,7 @@ val BUS_EV_NONE: i64 = 0
 val BUS_EV_QUIT: i64 = 1
 val BUS_EV_KEY: i64 = 2
 val BUS_EV_TICK: i64 = 3
+val BUS_EV_MOUSE: i64 = 4
 val BUS_EV_CUSTOM: i64 = 100
 
 val BUS_CAP: i64 = 64
@@ -230,6 +231,11 @@ fn bus_push_quit(): i64 {
 
 fn bus_push_key(scancode: i64, down: i64): i64 {
     return bus_push(BUS_PHASE_INPUT, BUS_EV_KEY, scancode, down, 0, 0)
+}
+
+// Mouse in fb/window pixel space: a=x, b=y, c=button (1=left), d=down.
+fn bus_push_mouse(x: i64, y: i64, button: i64, down: i64): i64 {
+    return bus_push(BUS_PHASE_INPUT, BUS_EV_MOUSE, x, y, button, down)
 }
 
 fn bus_push_tick(tick: i64): i64 {

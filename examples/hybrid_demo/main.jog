@@ -1,6 +1,6 @@
-// Hybrid demo: scene + bus + level + physics + WASD + soft 3D + M map (JOG-252…257).
-// INPUT KEY → nav / mapui; PRESENT → gfx + optional 2D map overlay; mouse unlock while map open.
-// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD wall hit + M map toggle).
+// Hybrid demo: scene + bus + level + physics + WASD + soft 3D + M map click-edit (JOG-252…258).
+// INPUT KEY/MOUSE → nav / mapui; map tile click → create/destroy wall + live phys rebuild.
+// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD hit + M map + click edit).
 import jog_sdl.sdl
 import jog_engine.engine.core
 import jog_engine.engine.world
@@ -50,7 +50,9 @@ var level_rebuild_hits: i64 = 0
 var phys_step_hits: i64 = 0
 var gfx_present_hits: i64 = 0
 var smoke_map_pushed: i64 = 0
+var smoke_click_pushed: i64 = 0
 var mouse_lock: i64 = 0
+val MOUSE_BTN_LEFT: i64 = 1
 
 fn wants_smoke(): i64 {
     val p = getenv(c"JOGENGINE_HYBRID_SMOKE")
@@ -89,6 +91,18 @@ fn *SdlPlatform.poll_events() {
         if (kind == EventTypeId.KeyUp) {
             bus_push_key(self.ev.scancode() as i64, 0)
         }
+        if (kind == EventTypeId.MouseButtonDown || kind == EventTypeId.MouseButtonUp) {
+            var down: i64 = 0
+            if (kind == EventTypeId.MouseButtonDown) {
+                down = 1
+            }
+            // Window pixels → soft FB space for map hit-testing.
+            val wx = self.ev.mouse_x() as i64
+            val wy = self.ev.mouse_y() as i64
+            val fx = (wx * FB_W) / (WIN_W as i64)
+            val fy = (wy * FB_H) / (WIN_H as i64)
+            bus_push_mouse(fx, fy, self.ev.mouse_button(), down)
+        }
     }
     platform_quit = self.quit
 }
@@ -97,7 +111,7 @@ fn *SdlPlatform.should_quit(): i64 {
     return self.quit
 }
 
-// BusRunner — KEY → nav + mapui; counts phase hits; honors QUIT.
+// BusRunner — KEY/MOUSE → nav + mapui click-edit; counts phase hits; honors QUIT.
 struct DemoBusRunner {
     tag: i64
 }
@@ -108,6 +122,12 @@ fn *DemoBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, 
         if (ty == BUS_EV_KEY) {
             nav_on_key(a, b)
             mapui_on_key(a, b)
+        }
+        if (ty == BUS_EV_MOUSE) {
+            // Left button down on open map → create/destroy wall (dirties level).
+            if (c == MOUSE_BTN_LEFT && d != 0 && g_scene != null) {
+                mapui_click(g_scene, a, b)
+            }
         }
     }
     if (phase == BUS_PHASE_SIM) {
@@ -153,6 +173,19 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
         if (smoke_map_pushed == 1 && poll_hits >= 12) {
             bus_push_key(Scancode.M as i64, 0)
             smoke_map_pushed = 2
+        }
+        // Smoke click-edit: place then destroy at tile (6,6) via bus mouse (fb space).
+        if (smoke_click_pushed == 0 && smoke_map_pushed >= 2 && poll_hits >= 14) {
+            val cx = 8 + 6 * 5 + 2
+            val cy = 8 + 6 * 5 + 2
+            bus_push_mouse(cx, cy, MOUSE_BTN_LEFT, 1)
+            smoke_click_pushed = 1
+        }
+        if (smoke_click_pushed == 1 && poll_hits >= 16) {
+            val cx = 8 + 6 * 5 + 2
+            val cy = 8 + 6 * 5 + 2
+            bus_push_mouse(cx, cy, MOUSE_BTN_LEFT, 1)
+            smoke_click_pushed = 2
         }
         bus_dispatch(BUS_PHASE_INPUT, bus_runner as BusRunner)
         return
@@ -431,6 +464,7 @@ fn main() {
     bus_quit = 0
     smoke_key_pushed = 0
     smoke_map_pushed = 0
+    smoke_click_pushed = 0
     level_rebuild_hits = 0
     phys_step_hits = 0
     gfx_present_hits = 0
@@ -438,7 +472,7 @@ fn main() {
     mouse_lock = 1
     win.set_relative_mouse(true)
 
-    print("hybrid_demo: WASD + soft 3D + M map; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
+    print("hybrid_demo: WASD + soft 3D + M map click-edit; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
 
     if (smoke != 0) {
         if (smoke_level_mutate(&scene) == 0) {
@@ -638,6 +672,30 @@ fn main() {
         }
         if (mapui_closes() < 1) {
             panic("hybrid_demo map close count\n")
+        }
+        // Click edit: create then destroy at (6,6) via bus mouse while map open.
+        if (mapui_creates() < 1) {
+            panic("hybrid_demo map click create missing\n")
+        }
+        if (mapui_destroys() < 1) {
+            panic("hybrid_demo map click destroy missing\n")
+        }
+        if (level_get(&scene, 6, 6) != LEVEL_TILE_FLOOR) {
+            panic("hybrid_demo click-edit tile not floor\n")
+        }
+        if (mapui_last_tile_x() != 6 || mapui_last_tile_y() != 6) {
+            panic("hybrid_demo click tile coords\n")
+        }
+        // Prove MapUiController.on_click seam + live dirty after reopen.
+        mapui_set_open(1)
+        if (map_ctrl.on_click(&scene, 8 + 7 * 5 + 2, 8 + 7 * 5 + 2) != MAPUI_CLICK_CREATE) {
+            panic("hybrid_demo on_click create failed\n")
+        }
+        if (level_solid(&scene, 7, 7) == 0) {
+            panic("hybrid_demo on_click wall missing\n")
+        }
+        if (level_dirty() == 0) {
+            panic("hybrid_demo click dirty missing\n")
         }
         print("hybrid_demo smoke ok\n")
     }
