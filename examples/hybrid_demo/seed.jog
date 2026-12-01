@@ -27,13 +27,13 @@ fn hybrid_seed_map(s: *Scene): i64 {
 }
 
 fn hybrid_seed_cubes(s: *Scene): i64 {
-    if (scene_add_cube(s, 3.5, 0.5, 3.5, HYBRID_CUBE_KIND_PROP) < 0) {
+    if (s.add_cube(3.5, 0.5, 3.5, HYBRID_CUBE_KIND_PROP) < 0) {
         return 0
     }
-    if (scene_add_cube(s, 8.0, 0.5, 4.0, HYBRID_CUBE_KIND_PROP) < 0) {
+    if (s.add_cube(8.0, 0.5, 4.0, HYBRID_CUBE_KIND_PROP) < 0) {
         return 0
     }
-    if (scene_add_cube(s, 12.0, 0.5, 12.0, HYBRID_CUBE_KIND_PROP) < 0) {
+    if (s.add_cube(12.0, 0.5, 12.0, HYBRID_CUBE_KIND_PROP) < 0) {
         return 0
     }
     return 1

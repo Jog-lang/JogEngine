@@ -205,11 +205,11 @@ fn MapUi.reset_stats() {
 fn MapUi.hit_tile(s: *Scene, fb_x: i64, fb_y: i64): i64 {
     MapUi.last_tx = 0 - 1
     MapUi.last_ty = 0 - 1
-    if (s == null || scene_ok(s) == 0) {
+    if (s == null || s.ok() == 0) {
         return 0
     }
-    val mw = scene_map_w(s)
-    val mh = scene_map_h(s)
+    val mw = s.map_w_get()
+    val mh = s.map_h_get()
     val cell = MapUi.cell
     if (cell < 1) {
         return 0
@@ -332,11 +332,11 @@ fn MapUi.draw(s: *Scene, fb: *byte, fb_w: i64, fb_h: i64, player_x: f64, player_
     if (MapUi.ready == 0 || MapUi.open == 0 || s == null || fb == null) {
         return
     }
-    if (scene_ok(s) == 0) {
+    if (s.ok() == 0) {
         return
     }
-    val mw = scene_map_w(s)
-    val mh = scene_map_h(s)
+    val mw = s.map_w_get()
+    val mh = s.map_h_get()
     val cell = MapUi.cell
     val ox = MapUi.origin_x
     val oy = MapUi.origin_y

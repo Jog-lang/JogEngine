@@ -56,7 +56,7 @@ fn level_applied(): i64 {
 
 fn level_mark_dirty(s: *Scene) {
     level_dirty_flag = 1
-    // scene_set_tile already bumps gen; bulk paths call scene_bump themselves.
+    // Scene.set_tile already bumps gen; bulk paths call Scene.bump themselves.
     if (s == null) {
         return
     }
@@ -70,7 +70,7 @@ fn level_sync_applied(s: *Scene) {
     if (s == null) {
         return
     }
-    level_applied_gen = scene_generation(s)
+    level_applied_gen = s.generation_get()
     level_dirty_flag = 0
 }
 
@@ -82,7 +82,7 @@ fn level_needs_rebuild(s: *Scene): i64 {
     if (level_dirty_flag != 0) {
         return 1
     }
-    if (scene_generation(s) != level_applied_gen) {
+    if (s.generation_get() != level_applied_gen) {
         return 1
     }
     return 0
@@ -92,23 +92,23 @@ fn level_in_bounds(s: *Scene, tx: i64, ty: i64): i64 {
     if (s == null) {
         return 0
     }
-    if (tx < 0 || ty < 0 || tx >= scene_map_w(s) || ty >= scene_map_h(s)) {
+    if (tx < 0 || ty < 0 || tx >= s.map_w_get() || ty >= s.map_h_get()) {
         return 0
     }
     return 1
 }
 
 fn level_get(s: *Scene, tx: i64, ty: i64): i64 {
-    return scene_get_tile(s, tx, ty)
+    return s.get_tile(tx, ty)
 }
 
 fn level_solid(s: *Scene, tx: i64, ty: i64): i64 {
-    return scene_tile_solid(s, tx, ty)
+    return s.tile_solid(tx, ty)
 }
 
-// scene_set_tile + dirty. Prefer create/destroy_wall for editor semantics.
+// Scene.set_tile + dirty. Prefer create/destroy_wall for editor semantics.
 fn level_set(s: *Scene, tx: i64, ty: i64, tid: i64): i64 {
-    if (scene_set_tile(s, tx, ty, tid) == 0) {
+    if (s.set_tile(tx, ty, tid) == 0) {
         return 0
     }
     level_dirty_flag = 1
@@ -120,10 +120,10 @@ fn level_create_wall(s: *Scene, tx: i64, ty: i64): i64 {
     if (level_in_bounds(s, tx, ty) == 0) {
         return 0
     }
-    if (scene_get_tile(s, tx, ty) == LEVEL_TILE_WALL) {
+    if (s.get_tile(tx, ty) == LEVEL_TILE_WALL) {
         return 0
     }
-    if (scene_set_tile(s, tx, ty, LEVEL_TILE_WALL) == 0) {
+    if (s.set_tile(tx, ty, LEVEL_TILE_WALL) == 0) {
         return 0
     }
     level_create_count = level_create_count + 1
@@ -136,10 +136,10 @@ fn level_destroy_wall(s: *Scene, tx: i64, ty: i64): i64 {
     if (level_in_bounds(s, tx, ty) == 0) {
         return 0
     }
-    if (scene_get_tile(s, tx, ty) != LEVEL_TILE_WALL) {
+    if (s.get_tile(tx, ty) != LEVEL_TILE_WALL) {
         return 0
     }
-    if (scene_set_tile(s, tx, ty, LEVEL_TILE_FLOOR) == 0) {
+    if (s.set_tile(tx, ty, LEVEL_TILE_FLOOR) == 0) {
         return 0
     }
     level_destroy_count = level_destroy_count + 1
@@ -148,7 +148,7 @@ fn level_destroy_wall(s: *Scene, tx: i64, ty: i64): i64 {
 }
 
 fn level_fill_rect(s: *Scene, x0: i64, y0: i64, x1: i64, y1: i64, tid: i64): i64 {
-    if (scene_ok(s) == 0) {
+    if (s.ok() == 0) {
         return 0
     }
     var y = y0
@@ -156,7 +156,7 @@ fn level_fill_rect(s: *Scene, x0: i64, y0: i64, x1: i64, y1: i64, tid: i64): i64
         var x = x0
         while (x <= x1) {
             if (level_in_bounds(s, x, y) != 0) {
-                scene_set_tile(s, x, y, tid)
+                s.set_tile(x, y, tid)
             }
             x = x + 1
         }
@@ -167,22 +167,22 @@ fn level_fill_rect(s: *Scene, x0: i64, y0: i64, x1: i64, y1: i64, tid: i64): i64
 }
 
 fn level_clear(s: *Scene) {
-    scene_clear_tiles(s)
+    s.clear_tiles()
     level_dirty_flag = 1
 }
 
 fn level_wall_count(s: *Scene): i64 {
-    if (scene_ok(s) == 0) {
+    if (s.ok() == 0) {
         return 0
     }
-    val w = scene_map_w(s)
-    val h = scene_map_h(s)
+    val w = s.map_w_get()
+    val h = s.map_h_get()
     var n: i64 = 0
     var y: i64 = 0
     while (y < h) {
         var x: i64 = 0
         while (x < w) {
-            if (scene_get_tile(s, x, y) == LEVEL_TILE_WALL) {
+            if (s.get_tile(x, y) == LEVEL_TILE_WALL) {
                 n = n + 1
             }
             x = x + 1
@@ -194,10 +194,10 @@ fn level_wall_count(s: *Scene): i64 {
 
 // Bulk load from a row-major byte grid (one tile id per cell). Dims must match Scene.
 fn level_load(s: *Scene, cells: *byte, w: i64, h: i64): i64 {
-    if (scene_ok(s) == 0 || cells == null) {
+    if (s.ok() == 0 || cells == null) {
         return 0
     }
-    if (w != scene_map_w(s) || h != scene_map_h(s)) {
+    if (w != s.map_w_get() || h != s.map_h_get()) {
         return 0
     }
     var i: i64 = 0
@@ -206,7 +206,7 @@ fn level_load(s: *Scene, cells: *byte, w: i64, h: i64): i64 {
         val tid = cells[i] & 255
         val tx = i - (i / w) * w
         val ty = i / w
-        scene_set_tile(s, tx, ty, tid)
+        s.set_tile(tx, ty, tid)
         i = i + 1
     }
     level_dirty_flag = 1
@@ -215,11 +215,11 @@ fn level_load(s: *Scene, cells: *byte, w: i64, h: i64): i64 {
 
 // Bordered room — generic empty shell; demos add props/pillars themselves.
 fn level_seed_room(s: *Scene): i64 {
-    if (scene_ok(s) == 0) {
+    if (s.ok() == 0) {
         return 0
     }
-    val w = scene_map_w(s)
-    val h = scene_map_h(s)
+    val w = s.map_w_get()
+    val h = s.map_h_get()
     var y: i64 = 0
     while (y < h) {
         var x: i64 = 0
@@ -228,7 +228,7 @@ fn level_seed_room(s: *Scene): i64 {
             if (x == 0 || y == 0 || x == w - 1 || y == h - 1) {
                 t = LEVEL_TILE_WALL
             }
-            scene_set_tile(s, x, y, t)
+            s.set_tile(x, y, t)
             x = x + 1
         }
         y = y + 1
@@ -243,7 +243,7 @@ fn level_rebuild(s: *Scene, runner: LevelRunner, ud: *byte) {
     if (s == null) {
         return
     }
-    if (scene_has_hook(s, SCENE_HOOK_LEVEL) == 0) {
+    if (s.has_hook(SCENE_HOOK_LEVEL) == 0) {
         return
     }
     if (level_needs_rebuild(s) == 0) {
@@ -287,7 +287,7 @@ fn level_blob_buf(): *byte {
 
 // Apply in-memory JLV1 blob; marks dirty. Returns 1 on ok.
 fn level_apply_blob(s: *Scene, data: *byte, nbytes: i64): i64 {
-    if (scene_load_blob(s, data, nbytes) == 0) {
+    if (s.load_blob(data, nbytes) == 0) {
         return 0
     }
     level_dirty_flag = 1
@@ -296,21 +296,21 @@ fn level_apply_blob(s: *Scene, data: *byte, nbytes: i64): i64 {
 
 // scene_reset + dirty + clear create/destroy counters.
 fn level_reset_scene(s: *Scene) {
-    scene_reset(s)
+    s.reset()
     level_dirty_flag = 1
     level_reset_stats()
 }
 
 // Write JLV1 under user-root/rel (uses SceneBlob spawn). Returns 1 on ok.
 fn level_save(s: *Scene, rel: *byte): i64 {
-    if (scene_ok(s) == 0 || rel == null) {
+    if (s.ok() == 0 || rel == null) {
         return 0
     }
     val buf = level_blob_buf()
     if (buf == null) {
         return 0
     }
-    val n = scene_save_blob(s, buf, LEVEL_BLOB_FILE_CAP)
+    val n = s.save_blob(buf, LEVEL_BLOB_FILE_CAP)
     if (n < 1) {
         return 0
     }
@@ -319,7 +319,7 @@ fn level_save(s: *Scene, rel: *byte): i64 {
 
 // Load JLV1 from content-root/rel. Marks dirty. Returns 1 on ok.
 fn level_load_file(s: *Scene, rel: *byte): i64 {
-    if (scene_ok(s) == 0 || rel == null) {
+    if (s.ok() == 0 || rel == null) {
         return 0
     }
     val buf = level_blob_buf()
@@ -335,7 +335,7 @@ fn level_load_file(s: *Scene, rel: *byte): i64 {
 
 // Load JLV1 from user-root/rel (save round-trip). Marks dirty. Returns 1 on ok.
 fn level_load_user(s: *Scene, rel: *byte): i64 {
-    if (scene_ok(s) == 0 || rel == null) {
+    if (s.ok() == 0 || rel == null) {
         return 0
     }
     val buf = level_blob_buf()

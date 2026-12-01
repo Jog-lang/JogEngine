@@ -24,7 +24,7 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Offline L3:** Mod / DLC packs (Godot extra-PCK style). `pack_mount_*` installs the base layer (clears prior stack); `pack_overlay_content` / `pack_overlay_path` append up to `PACK_LAYER_CAP` (4) overlays. Lookups (`pack_exists` / `pack_open` / `assets_read_content`) search highest layer first so later packs override earlier paths. `pack_layer_count` / `pack_unmount` manage the stack. Demos own overlay content; `hybrid_demo` cooks `mod.jpk` from `content_l3/` and smoke-proves override + new-path load.
 
-**Offline M3 + S3:** Level/scene blob format **JLV1** (LE): magic `JLV1` + version + `map_w`/`map_h`/`cube_n` + flags + spawn pose (milli) + tile bytes + cube SoA (`x/y/z` milli + kind). Dims must match the live `Scene` (no resize). APIs: `scene_save_blob` / `scene_load_blob` / `scene_reset` / `scene_blob_size` / spawn getters; `level_save` (user root) / `level_load_file` (content) / `level_load_user` / `level_apply_blob` / `level_reset_scene` / `level_load_user_rebuild` (marks dirty → `LevelRunner` → `phys_rebuild`). `engine.fs` adds `fs_open_user` / `fs_write_user`. Spawn schema is demo-owned (`nav_set_pose` after load). `hybrid_demo` smoke round-trips `smoke-m3.jlv` under the user root.
+**Offline M3 + S3:** Level/scene blob format **JLV1** (LE): magic `JLV1` + version + `map_w`/`map_h`/`cube_n` + flags + spawn pose (milli) + tile bytes + cube SoA (`x/y/z` milli + kind). Dims must match the live `Scene` (no resize). APIs: `Scene.save_blob` / `Scene.load_blob` / `Scene.reset` / `Scene.blob_size` / `SceneBlob` spawn getters; `level_save` (user root) / `level_load_file` (content) / `level_load_user` / `level_apply_blob` / `level_reset_scene` / `level_load_user_rebuild` (marks dirty → `LevelRunner` → `phys_rebuild`). `engine.fs` adds `fs_open_user` / `fs_write_user`. Spawn schema is demo-owned (`nav_set_pose` after load). `hybrid_demo` smoke round-trips `smoke-m3.jlv` under the user root.
 
 **Offline M5:** `engine.input` action map (keyboard first): `input_bind(action, scancode)`, `input_on_key`, `input_down` / `input_just_pressed` / `input_consume_pressed`, play/map mode (`INPUT_MODE_PLAY` / `INPUT_MODE_MAP`). Stock actions: `ACTION_MOVE_*` / `ACTION_STRAFE_*` / `ACTION_TOGGLE_MAP`. `nav_step` reads move actions in play mode; `mapui_poll_actions` consumes toggle; `look_on_mouse_move` gates on play mode. `hybrid_demo` owns binds (W/A/S/D + M).
 
@@ -38,13 +38,13 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Offline S6:** Headless asset cook pipeline (OBJ/PNG → engine formats). Repo tools: `scripts/cook-obj.py` (Wavefront → cooked triangulated OBJ + optional GPU `meshbin`) and `scripts/cook-png.py` (PNG → P6 PPM and/or `ARGB` blob). Outputs land under each demo’s **content root** (JOG-268 — never into `engine/`). Deterministic byte output; prove with `scripts/prove-cook.sh` on `scripts/fixtures/cook/`. Consumption: hybrid loads cooked PPM via `assets_load_ppm` / `fs`+JPK (`content/checker.ppm`); dust2 loads cooked OBJ via `mesh_load_obj` and `meshbin` via `r3d_gpu_upload_meshbin` (`examples/dust2_fps/assets/`). Pack cooked trees with `scripts/pack-assets.py`. Dust2’s `tools/cook_obj.py` is a thin wrapper over `scripts/cook-obj.py`.
 
-**Offline L1:** Prefab / instantiate props (**JPF1**). PackedScene-style nesting without Node trees: relative cube-prop blob (same milli + `x/y/z/kind` record as JLV1 cubes) + instantiate into a live `Scene` at an origin offset; optional `World` entities (`world_create` + `Transform3`). APIs in `engine.scene` (`prefab.jog`): `prefab_write_header` / `prefab_write_prop` / `prefab_capture` / `prefab_valid` / `prefab_instantiate` / `prefab_instantiate_world` / `prefab_destroy_last_entities` + last-instance getters. Local prop indices are stable in the blob; world entity ids are stable across destroy + re-instantiate when the same free slots remain (`world_clear` available for full reset). `hybrid_demo` owns a two-prop pair (`hybrid_prefab_pair_blob`) and smoke round-trips `smoke-l1.jpf` under the user root.
+**Offline L1:** Prefab / instantiate props (**JPF1**). PackedScene-style nesting without Node trees: relative cube-prop blob (same milli + `x/y/z/kind` record as JLV1 cubes) + instantiate into a live `Scene` at an origin offset; optional `World` entities (`World.create` + `Transform3`). APIs in `engine.scene` (`prefab.jog`): `prefab_write_header` / `prefab_write_prop` / `prefab_capture` / `prefab_valid` / `prefab_instantiate` / `prefab_instantiate_world` / `prefab_destroy_last_entities` + last-instance getters. Local prop indices are stable in the blob; world entity ids are stable across destroy + re-instantiate when the same free slots remain (`World.clear` available for full reset). `hybrid_demo` owns a two-prop pair (`hybrid_prefab_pair_blob`) and smoke round-trips `smoke-l1.jpf` under the user root.
 
 **Offline L2:** Debug hot-reload for assets (Raylib-style). `engine.assets` keeps a loose-content fingerprint (`mtime` stamp) per live RAW/PPM handle; `assets_debug_hot_reload(1)` gates `assets_hot_reload_poll`, which reloads changed files in place (same handle, gen bump) and cancels in-flight async PPM via IO generation when the path matches. `assets_debug_bump_mtime` / `assets_reload` cover simulated stamp bumps and explicit reload. Content-relative mesh loads (`mesh_load_content`) track the same stamp/gen on the mesh singleton and participate in the same poll. Pack-mounted entries are immutable (stamp watches `fs` content root only). Release leaves hot-reload off. `hybrid_demo` smoke rewrites `content/smoke-l2.ppm` / `.obj`, proves file-change + bump + cancel.
 
 **Offline L3 (mod/DLC):** See M2/M6 + L3 note above — stacked JPK1 overlays.
 
-**Offline L4:** Archetype-style SoA on `engine.world` (Bevy-shaped evolution without ClassDB/reflection). Component-mask bits (`COMP_TRANSFORM2` / `COMP_TRANSFORM3` / `COMP_VELOCITY2` / `COMP_HEALTH` / `COMP_TAG`) group entities into exact-mask tables (`ARCH_CAP`). `world_spawn(mask)` / `world_despawn`; query via `world_arch_matches` / `world_query_count` / `world_query_nth` (superset). Existing `world_create` stays mask-less compatible; Transform2/3 SoA columns unchanged. Generic velocity/health/tag SoA hosted for demos. `hybrid_demo` smoke spawns distinct masks and iterates matching archetypes. L5–L7 won't implement.
+**Offline L4:** Archetype-style SoA on `engine.world` (Bevy-shaped evolution without ClassDB/reflection). Component-mask bits (`COMP_TRANSFORM2` / `COMP_TRANSFORM3` / `COMP_VELOCITY2` / `COMP_HEALTH` / `COMP_TAG`) group entities into exact-mask tables (`ARCH_CAP`). `World.spawn(mask)` / `World.despawn`; query via `World.arch_matches` / `World.query_count` / `World.query_nth` (superset). Existing `World.create` stays mask-less compatible; Transform2/3 SoA columns unchanged. Generic velocity/health/tag SoA hosted for demos. `hybrid_demo` smoke spawns distinct masks and iterates matching archetypes. L5–L7 won't implement.
 
 ---
 
@@ -160,7 +160,7 @@ flowchart LR
 
 **Invariants**
 
-- OOB / missing tiles read as **wall** (`scene_get_tile`).
+- OOB / missing tiles read as **wall** (`Scene.get_tile`).
 - `level_*` marks dirty; `level_rebuild` requires `SCENE_HOOK_LEVEL` and calls `LevelRunner.on_rebuild`, then syncs applied gen.
 - Stock pairing: `PhysLevelRunner` or demo runner → `phys_rebuild` (one AABB body per solid tile).
 - Nav moves a circle through `phys_try_move_circle`; camera bind uses the same floor plane as resolve (`x,y`).
@@ -282,7 +282,7 @@ Content replaceability: demos own grids via `level_load` / `level_seed_room` / J
 
 1. `fs_init` / `fs_set_content_root` / `fs_ensure_user_root` (demo-owned roots); optional `persist_init`
 2. `assets_init` (+ optional `pack_mount_content("content.jpk")` and `pack_overlay_content("mod.jpk")` for ship/DLC layout)
-3. `app_init` / `bus_init` / `world_init` / `scene_init`
+3. `app_init` / `bus_init` / `World.init` / `Scene.init`
 4. `phys_init` / `gfx_init` / `input_init` / `mapui_init` / `look_init` (+ sens / clamp / default pitch / palettes / cube half)
 5. `input_bind` for move + toggle actions; `input_set_mode(PLAY)`
 6. `hybrid_seed_scene` (demo map + cubes); `phys_rebuild`

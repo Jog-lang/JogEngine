@@ -5,7 +5,7 @@
 // Scene cube SoA at an origin offset; optional World entities get Transform3 slots
 // with the same entity-id / generation pattern as engine.world.
 // Local prop indices in the blob are stable; world ids are stable across destroy+
-// re-instantiate when the same free slots remain (first-free world_create).
+// re-instantiate when the same free slots remain (first-free World.create).
 // Demos own prefab content bytes (JOG-268). Reuses JLV1 milli + cube record layout.
 
 import std.bytes
@@ -133,19 +133,19 @@ fn prefab_write_prop(dest: *byte, cap: i64, i: i64, x: f64, y: f64, z: f64, kind
 
 // Capture live scene cubes as a relative prefab (origin subtracted). Returns nbytes or -1.
 fn prefab_capture(s: *Scene, ox: f64, oy: f64, oz: f64, dest: *byte, cap: i64): i64 {
-    if (scene_ok(s) == 0 || dest == null) {
+    if (s.ok() == 0 || dest == null) {
         return 0 - 1
     }
-    val n = scene_cube_count(s)
+    val n = s.cube_count()
     if (prefab_write_header(dest, cap, n, PREFAB_FLAG_NONE) == 0) {
         return 0 - 1
     }
     var i: i64 = 0
     while (i < n) {
-        val x = scene_cube_x(s, i) - ox
-        val y = scene_cube_y(s, i) - oy
-        val z = scene_cube_z(s, i) - oz
-        val kind = scene_cube_kind(s, i)
+        val x = s.cube_x_of(i) - ox
+        val y = s.cube_y_of(i) - oy
+        val z = s.cube_z_of(i) - oz
+        val kind = s.cube_kind_of(i)
         if (prefab_write_prop(dest, cap, i, x, y, z, kind) == 0) {
             return 0 - 1
         }
@@ -248,26 +248,26 @@ fn prefab_prop_kind(data: *byte, nbytes: i64, i: i64): i64 {
 /** `PrefabInst.instantiate` @param s @param data @param nbytes @param ox @param oy @param oz @return i64. */
 fn PrefabInst.instantiate(s: *Scene, data: *byte, nbytes: i64, ox: f64, oy: f64, oz: f64): i64 {
     PrefabInst.reset()
-    if (scene_ok(s) == 0 || prefab_valid(data, nbytes) == 0) {
+    if (s.ok() == 0 || prefab_valid(data, nbytes) == 0) {
         return 0 - 1
     }
     val n = bytes.read_u32_le(data, 8)
     if (n == 0) {
-        PrefabInst.cube0 = scene_cube_count(s)
+        PrefabInst.cube0 = s.cube_count()
         PrefabInst.cubes = 0
         return 0
     }
-    if (scene_cube_count(s) + n > scene_cube_cap(s)) {
+    if (s.cube_count() + n > s.cube_cap_get()) {
         return 0 - 1
     }
-    val cube0 = scene_cube_count(s)
+    val cube0 = s.cube_count()
     var i: i64 = 0
     while (i < n) {
         val x = prefab_prop_x(data, nbytes, i) + ox
         val y = prefab_prop_y(data, nbytes, i) + oy
         val z = prefab_prop_z(data, nbytes, i) + oz
         val kind = prefab_prop_kind(data, nbytes, i)
-        if (scene_add_cube(s, x, y, z, kind) < 0) {
+        if (s.add_cube(x, y, z, kind) < 0) {
             return 0 - 1
         }
         i = i + 1
@@ -298,14 +298,14 @@ fn PrefabInst.instantiate_world(s: *Scene, w: *World, data: *byte, nbytes: i64, 
     var first: i64 = 0 - 1
     var i: i64 = 0
     while (i < added) {
-        val id = world_create(w)
+        val id = w.create()
         if (id < 0) {
             return 0 - 1
         }
-        val x = scene_cube_x(s, PrefabInst.cube0 + i)
-        val y = scene_cube_y(s, PrefabInst.cube0 + i)
-        val z = scene_cube_z(s, PrefabInst.cube0 + i)
-        world_set_transform3(w, id, x, y, z, 0.0, 0.0)
+        val x = s.cube_x_of(PrefabInst.cube0 + i)
+        val y = s.cube_y_of(PrefabInst.cube0 + i)
+        val z = s.cube_z_of(PrefabInst.cube0 + i)
+        w.set_transform3(id, x, y, z, 0.0, 0.0)
         scene_poke64(PrefabInst.ent_ids, i, id)
         if (first < 0) {
             first = id
@@ -328,7 +328,7 @@ fn PrefabInst.destroy_last_entities(w: *World) {
     var i: i64 = 0
     while (i < PrefabInst.ents) {
         val id = scene_peek64(PrefabInst.ent_ids, i)
-        world_destroy(w, id)
+        w.destroy(id)
         i = i + 1
     }
     PrefabInst.ent0 = 0 - 1

@@ -5,7 +5,7 @@
 // Stock path: package globals + bus_push_* / bus_dispatch(BusRunner).
 // Replaceable seam: EventBus (DefaultBus wraps those procs). BusRunner is the
 // kind+ud handler shape (same idea as PhaseQueue SystemRunner).
-// Scene: SCENE_HOOK_EVENTS → scene_events_begin/end call bus_frame_*; SIM dispatch
+// Scene: SCENE_HOOK_EVENTS → Scene.events_begin/end call bus_frame_*; SIM dispatch
 // stays demo-owned (needs a BusRunner). Overflow drops oldest (bus_dropped++).
 // Chan/select later — frame ring until then (same interim as engine.msg). No Dust2.
 
@@ -221,7 +221,7 @@ fn bus_dispatch(phase: i64, runner: BusRunner) {
 }
 
 // Scene hook helpers — ud reserved for custom EventBus state; null → package default.
-// Pair with scene_events_begin / scene_events_end when SCENE_HOOK_EVENTS is set.
+// Pair with Scene.events_begin / Scene.events_end when SCENE_HOOK_EVENTS is set.
 fn bus_frame_begin(ud: *byte) {
     if (bus_ready == 0) {
         bus_init()
