@@ -1,6 +1,6 @@
 // engine.assets — OBJ mesh SoA (pos + UV + normals + triangle indices).
 // Milli-unit storage (same pattern as engine.collision). Hot path: scalar getters.
-// Caps sized for dust2 cooked mesh without exhausting jogrt's 4 MiB bump.
+// Default caps fit large cooked meshes (~12k verts) without exhausting jogrt's 4 MiB bump.
 
 import std.bytes
 
@@ -38,7 +38,7 @@ fn mesh_peek64(p: *byte, i: i64): i64 {
 }
 
 fn mesh_pokef(p: *byte, i: i64, v: f64) {
-    // Non-negative milli only — cook meshes into +octant (see dust2 cook).
+    // Non-negative milli only — cook meshes into +octant before load.
     var milli = (v * MILLI_SCALE) as i64
     if (milli < 0) {
         milli = 0

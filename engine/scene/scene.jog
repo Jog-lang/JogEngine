@@ -236,7 +236,7 @@ fn scene_clear_cubes(s: *Scene) {
     scene_bump(s)
 }
 
-// Minimal bordered room — prefer engine.level (level_seed_room / level_sample_map).
+// Minimal bordered room — prefer engine.level.level_seed_room for dirty tracking.
 fn scene_seed_room(s: *Scene): i64 {
     if (scene_ok(s) == 0) {
         return 0

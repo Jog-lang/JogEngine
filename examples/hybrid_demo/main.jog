@@ -35,8 +35,6 @@ val SMOKE_FRAMES: i64 = 30
 val KIND_POLL: i64 = 1
 val KIND_SIM: i64 = 2
 val KIND_PRESENT: i64 = 3
-val CUBE_KIND_PROP: i64 = 1
-
 var g_scene: *Scene = null
 var g_world: *World = null
 var g_player: i64 = 0
@@ -276,23 +274,6 @@ fn empty_world(): World {
     )
 }
 
-fn seed_hybrid_scene(s: *Scene): i64 {
-    level_reset_stats()
-    if (level_sample_map(s) == 0) {
-        return 0
-    }
-    if (scene_add_cube(s, 3.5, 0.5, 3.5, CUBE_KIND_PROP) < 0) {
-        return 0
-    }
-    if (scene_add_cube(s, 8.0, 0.5, 4.0, CUBE_KIND_PROP) < 0) {
-        return 0
-    }
-    if (scene_add_cube(s, 12.0, 0.5, 12.0, CUBE_KIND_PROP) < 0) {
-        return 0
-    }
-    return 1
-}
-
 fn smoke_level_mutate(s: *Scene): i64 {
     val before = level_wall_count(s)
     if (level_create_wall(s, 4, 4) == 0) {
@@ -404,7 +385,7 @@ fn main() {
     if (look_init() == 0) {
         panic("hybrid_demo look_init failed\n")
     }
-    // Configurable look: yaw/pitch sens + clamp; natural yaw (mouse right → turn right).
+    // Demo wires all system knobs from outside (engine ships defaults only).
     look_set_sensitivity(0.003, 0.35)
     look_set_pitch_limits(-85.0, 85.0)
     look_set_invert_yaw(0)
@@ -412,7 +393,11 @@ fn main() {
     mapui_bind_toggle_key(Scancode.M as i64)
     // 16×16 map @ 5px → 80×80 panel fits in 160×100 fb.
     mapui_set_layout(8, 8, 5)
-    if (seed_hybrid_scene(&scene) == 0) {
+    mapui_set_palette(MAPUI_WALL_ARGB, MAPUI_FLOOR_ARGB, MAPUI_EMPTY_ARGB, MAPUI_PLAYER_ARGB, MAPUI_PANEL_ARGB, MAPUI_BORDER_ARGB)
+    gfx_set_cube_half(0.28)
+    gfx_set_palette_3d(GFX_CLEAR_ARGB, GFX_FLOOR_ARGB, GFX_WALL0_ARGB, GFX_WALL1_ARGB)
+    gfx_set_palette_2d(GFX_2D_EMPTY, GFX_2D_FLOOR, GFX_2D_WALL, MAPUI_PLAYER_ARGB)
+    if (hybrid_seed_scene(&scene) == 0) {
         panic("hybrid_demo seed failed\n")
     }
     if (phys_rebuild(&scene) == 0) {
@@ -428,6 +413,10 @@ fn main() {
     if (nav_init(1.5, 2.5, 0.0 - 1.0, 0.0) == 0) {
         panic("hybrid_demo nav_init failed\n")
     }
+    nav_set_speed(3.0)
+    nav_set_radius(0.25)
+    nav_set_plane_scale(0.66)
+    nav_set_eye_z(0.5)
     nav_bind_keys(Scancode.W as i64, Scancode.A as i64, Scancode.S as i64, Scancode.D as i64)
     // Slight look-down so the horizon sits above mid-screen.
     look_apply_default_pitch()

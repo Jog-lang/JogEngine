@@ -355,11 +355,11 @@ fn r3d_gpu_upload_meshbin(path: *byte): i64 {
                 val rmap = MapGPUTransferBuffer(r3d_gpu_device, rbuf, 0)
                 if (rmap != null) {
                     if (rmap[0] != raw[8] || rmap[1] != raw[9] || rmap[2] != raw[10] || rmap[3] != raw[11]) {
-                        print("dust2_fps: GPU VB upload MISMATCH\n")
+                        print("render3d: GPU VB upload MISMATCH\n")
                     }
                     val ib0 = (rmap[16] & 255) + ((rmap[17] & 255) << 8) + ((rmap[18] & 255) << 16) + ((rmap[19] & 255) << 24)
                     if (ib0 != 0) {
-                        print("dust2_fps: GPU IB upload MISMATCH\n")
+                        print("render3d: GPU IB upload MISMATCH\n")
                     }
                     UnmapGPUTransferBuffer(r3d_gpu_device, rbuf)
                 }

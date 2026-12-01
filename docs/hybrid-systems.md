@@ -9,11 +9,13 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) |
 | Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS |
 
-Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`) with `*_` free fns as the demo API. Prefer `object` over `var g: Struct` (one-quad global + missing fieldOffset — Friction).
+Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
 **Std helpers (JOG-265):** LE pick/poke goes through `std.bytes` (`write_u32_le` / `read_u64_le`, …); capped file loads use `std.io.read_into`. Milli-unit `pokef`/`peekf` wrappers stay engine-local (`MILLI_SCALE`) until IEEE f64 bitcast lands. Prefer `std.math` / `std.os` over demo-local abs/min/env externs.
 
 **Go-style reshape (JOG-266):** `engine.assets` → `texture.jog` / `assets.jog` / `mesh.jog`; `engine.collision` → `collision.jog` + `collision3.jog`; `engine.render3d` → `render3d.jog` + `softmesh.jog` + `mesh_draw.jog` (+ `gpu_present.jog`). Named `ARGB_OPAQUE` / `MILLI_SCALE`. Replaceable iface seams unchanged.
+
+**Demo extract (JOG-268):** Sample arena / prop cubes live in `examples/hybrid_demo/seed.jog`. Engine keeps generic `level_seed_room` / `level_load` / mutate APIs. Palettes, cube half-extent, nav FOV/eye height, look/mapui knobs are set from the demo after init.
 
 ---
 
@@ -23,7 +25,7 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 |---|---|---|
 | **scene** | Tile grid, cube SoA, optional `World*`, generation, hook bits | Event ring, dirty API, collision bake, camera, fb draw |
 | **bus** | Frame ring + phase dispatch (`EventBus` / `BusRunner`) | SDL poll (demo `Platform`) |
-| **level** | Mutate/query walls, dirty + applied gen, sample maps | Tile storage (`scene`), bodies (`physics`) |
+| **level** | Mutate/query walls, dirty + applied gen, `level_seed_room` / `level_load` | Tile storage (`scene`), bodies (`physics`), demo maps |
 | **physics** | Tile AABB/circle resolve, wall grid bake (`PhysicsBackend`) | Player intent (nav), editor clicks (mapui) |
 | **nav** | WASD sticky keys, floor pose, dir/plane/pitch, r3d bind | Mouse look polarity (look), mouse lock (mapui) |
 | **look** | Relative mouse → yaw/pitch + clamp (`LookController`) | Movement; map-open gating (demo/mapui) |
@@ -217,16 +219,26 @@ Bus event payloads (INPUT):
 | `MapUiController` | mapui | `DefaultMapUi` | cast + free `mapui_*` |
 | Scene hooks | scene | bitset + ud | all four bits set (`ud` null) |
 
-Content replaceability: `level_load` / `level_sample_map` / `level_seed_room` — demos may supply their own grids; sample map is not Dust2.
+Content replaceability: demos own grids via `level_load` / `level_seed_room` + local seed helpers (`examples/hybrid_demo/seed.jog`). Engine does not ship a hybrid sample arena.
+
+### External config surfaces (set after package `*_init`)
+
+| Package | Setters |
+|---|---|
+| look | `look_set_sensitivity` / `look_set_pitch_limits` / `look_set_invert_yaw` / `look_set_default_pitch` |
+| nav | `nav_bind_keys` / `nav_set_speed` / `nav_set_radius` / `nav_set_plane_scale` / `nav_set_eye_z` |
+| mapui | `mapui_bind_toggle_key` / `mapui_set_layout` / `mapui_set_palette` |
+| graphics | `gfx_set_backend` / `gfx_set_view` / `gfx_set_cube_half` / `gfx_set_palette_3d` / `gfx_set_palette_2d` |
+| physics | `phys_init(tile_size, …)` |
 
 ---
 
 ## Caller wiring checklist (`hybrid_demo`)
 
 1. `app_init` / `bus_init` / `world_init` / `scene_init`
-2. `phys_init` / `gfx_init` / `mapui_init` / `look_init` (+ sens / clamp / default pitch)
-3. `level_sample_map` + cubes; `phys_rebuild`
-4. `nav_init` + `nav_bind_keys` + `look_apply_default_pitch` + `nav_bind_camera`
+2. `phys_init` / `gfx_init` / `mapui_init` / `look_init` (+ sens / clamp / default pitch / palettes / cube half)
+3. `hybrid_seed_scene` (demo map + cubes); `phys_rebuild`
+4. `nav_init` + speed/radius/FOV/eye + `nav_bind_keys` + `look_apply_default_pitch` + `nav_bind_camera`
 5. `scene_set_hook` for EVENTS / PHYSICS / LEVEL / GRAPHICS
 6. PhaseQueue: POLL / SIM / PRESENT → `DemoRunner`
 7. Loop: `app_frame` → mouse-lock sync → present fb
