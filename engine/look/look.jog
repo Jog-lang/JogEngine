@@ -1,7 +1,8 @@
 // Replaceable 3D mouse look (JOG-260/261).
 // Package: engine.look — relative mouse → yaw/pitch on engine.nav pose.
 //
-// Input: BUS_EV_MOUSE_MOVE (dx, dy) while mapui wants mouse lock (map closed).
+// Offline M5: gated by engine.input INPUT_MODE_PLAY (not mapui directly).
+// Input: BUS_EV_MOUSE_MOVE (dx, dy) while play mode (map closed).
 // Polarity (JOG-261 defaults): mouse right (+dx) → turn right (positive yaw);
 //   mouse up (−dy, SDL) → look up (positive pitch). yaw_invert=1 restores
 //   JOG-260 inverted yaw. Pitch clamped to [min,max] (default ±85); default
@@ -11,6 +12,7 @@
 
 import std.math
 import jog_engine.engine.nav
+import jog_engine.engine.input
 
 val LOOK_DEFAULT_YAW_SENS: f64 = 0.003
 val LOOK_DEFAULT_PITCH_SENS: f64 = 0.35
@@ -156,10 +158,21 @@ fn look_clamp_pitch() {
     }
 }
 
+// True when action-map mode allows relative look (play, not map overlay).
+fn look_input_enabled(): i64 {
+    if (input_mode() == INPUT_MODE_PLAY) {
+        return 1
+    }
+    return 0
+}
+
 // Bus MOUSE_MOVE / relative delta: dx → yaw, dy → pitch (SDL +Y down → look down).
-// Caller gates on mapui_wants_mouse_lock (hybrid_demo DemoBusRunner).
+// No-ops when input mode is MAP (overlay owns the cursor).
 fn look_on_mouse_move(dx: i64, dy: i64) {
     if (look_ok() == 0) {
+        return
+    }
+    if (look_input_enabled() == 0) {
         return
     }
     if (dx == 0 && dy == 0) {

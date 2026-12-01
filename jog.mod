@@ -17,6 +17,7 @@ export engine.scene
 export engine.bus
 export engine.level
 export engine.physics
+export engine.input
 export engine.nav
 export engine.look
 export engine.graphics

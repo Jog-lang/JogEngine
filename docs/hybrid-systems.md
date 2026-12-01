@@ -4,11 +4,11 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 
 | | |
 |---|---|
-| Packages | `engine.scene`, `bus`, `level`, `physics`, `nav`, `look`, `graphics`, `mapui`, plus `fs` / `platform_sdl` / `assets` |
+| Packages | `engine.scene`, `bus`, `level`, `physics`, `input`, `nav`, `look`, `graphics`, `mapui`, plus `fs` / `platform_sdl` / `assets` |
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) |
-| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs |
-| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; M5 action map |
+| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs + action map |
+| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
@@ -24,6 +24,8 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Offline M3 + S3:** Level/scene blob format **JLV1** (LE): magic `JLV1` + version + `map_w`/`map_h`/`cube_n` + flags + spawn pose (milli) + tile bytes + cube SoA (`x/y/z` milli + kind). Dims must match the live `Scene` (no resize). APIs: `scene_save_blob` / `scene_load_blob` / `scene_reset` / `scene_blob_size` / spawn getters; `level_save` (user root) / `level_load_file` (content) / `level_load_user` / `level_apply_blob` / `level_reset_scene` / `level_load_user_rebuild` (marks dirty → `LevelRunner` → `phys_rebuild`). `engine.fs` adds `fs_open_user` / `fs_write_user`. Spawn schema is demo-owned (`nav_set_pose` after load). `hybrid_demo` smoke round-trips `smoke-m3.jlv` under the user root.
 
+**Offline M5:** `engine.input` action map (keyboard first): `input_bind(action, scancode)`, `input_on_key`, `input_down` / `input_just_pressed` / `input_consume_pressed`, play/map mode (`INPUT_MODE_PLAY` / `INPUT_MODE_MAP`). Stock actions: `ACTION_MOVE_*` / `ACTION_STRAFE_*` / `ACTION_TOGGLE_MAP`. `nav_step` reads move actions in play mode; `mapui_poll_actions` consumes toggle; `look_on_mouse_move` gates on play mode. `hybrid_demo` owns binds (W/A/S/D + M).
+
 ---
 
 ## Package roles
@@ -37,10 +39,11 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 | **bus** | Frame ring + phase dispatch (`EventBus` / `BusRunner`) | SDL poll (stock: `platform_sdl`) |
 | **level** | Mutate/query walls, dirty + applied gen, seed/load, JLV1 file save/load | Tile storage (`scene`), bodies (`physics`), demo maps |
 | **physics** | Tile AABB/circle resolve, wall grid bake (`PhysicsBackend`) | Player intent (nav), editor clicks (mapui) |
-| **nav** | WASD sticky keys, floor pose, dir/plane/pitch, r3d bind | Mouse look polarity (look), mouse lock (mapui) |
-| **look** | Relative mouse → yaw/pitch + clamp (`LookController`) | Movement; map-open gating (demo/mapui) |
+| **input** | Action↔scancode binds, pressed/edge, play/map mode | SDL poll; gameplay rules |
+| **nav** | Floor pose, dir/plane/pitch, r3d bind; move from actions | Raw scancodes; mouse look polarity (look) |
+| **look** | Relative mouse → yaw/pitch + clamp (`LookController`); play-mode gate | Movement; map overlay |
 | **graphics** | Soft ARGB fb, DDA 3D / full-frame 2D (`PresentBackend`) | Corner map overlay (mapui), SDL upload (`platform_sdl`) |
-| **mapui** | M overlay, mouse-lock policy, click create/destroy | Full-frame 2D view (`gfx` `GFX_VIEW_2D`) |
+| **mapui** | Overlay, mouse-lock policy, click create/destroy; toggle via action | Full-frame 2D view (`gfx` `GFX_VIEW_2D`); key binds (demo/`input`) |
 
 **Scene hooks** (`SCENE_HOOK_EVENTS|PHYSICS|LEVEL|GRAPHICS`) are bit + optional `ud`. Hook gates inside `scene` are no-ops so packages avoid import cycles; the demo calls the sibling package when the bit is set.
 
@@ -65,9 +68,10 @@ sequenceDiagram
   Note over SDL,Gfx: POLL
   SDL->>Bus: push KEY / MOUSE / MOUSE_MOVE / QUIT
   Bus->>Runner: dispatch INPUT
-  Runner->>Nav: on_key
-  Runner->>Map: on_key (M toggle)
-  Runner->>Look: on_mouse_move (if lock)
+  Runner->>Input: on_key + clear edges per POLL
+  Runner->>Nav: poll move-action edges
+  Runner->>Map: poll TOGGLE_MAP
+  Runner->>Look: on_mouse_move (play mode)
   Runner->>Map: click (if map open)
 
   Note over SDL,Gfx: SIM
@@ -89,7 +93,7 @@ After `app_frame`, the demo calls `sdl_shell_sync_mouse` from `mapui_wants_mouse
 ```
 ASCII (same story):
 
-  SdlPlatform ──push──► bus ring ──dispatch INPUT──► nav / look / mapui
+  SdlPlatform ──push──► bus ring ──dispatch INPUT──► input → nav / look / mapui
                          │
   SIM: tick + phys_step + nav_step? + level_rebuild ──► phys_rebuild
                          │
@@ -239,8 +243,9 @@ Content replaceability: demos own grids via `level_load` / `level_seed_room` / J
 | Package | Setters |
 |---|---|
 | look | `look_set_sensitivity` / `look_set_pitch_limits` / `look_set_invert_yaw` / `look_set_default_pitch` |
-| nav | `nav_bind_keys` / `nav_set_speed` / `nav_set_radius` / `nav_set_plane_scale` / `nav_set_eye_z` |
-| mapui | `mapui_bind_toggle_key` / `mapui_set_layout` / `mapui_set_palette` |
+| input | `input_bind` / `input_set_mode` (demo-owned scancodes) |
+| nav | `nav_set_speed` / `nav_set_radius` / `nav_set_plane_scale` / `nav_set_eye_z` (+ optional `nav_bind_keys`) |
+| mapui | `mapui_set_layout` / `mapui_set_palette` (+ optional `mapui_bind_toggle_key`) |
 | graphics | `gfx_set_backend` / `gfx_set_view` / `gfx_set_cube_half` / `gfx_set_palette_3d` / `gfx_set_palette_2d` |
 | physics | `phys_init(tile_size, …)` |
 
@@ -251,12 +256,13 @@ Content replaceability: demos own grids via `level_load` / `level_seed_room` / J
 1. `fs_init` / `fs_set_content_root` / `fs_ensure_user_root` (demo-owned roots)
 2. `assets_init` (+ optional `pack_mount_content("content.jpk")` for ship layout)
 3. `app_init` / `bus_init` / `world_init` / `scene_init`
-4. `phys_init` / `gfx_init` / `mapui_init` / `look_init` (+ sens / clamp / default pitch / palettes / cube half)
-5. `hybrid_seed_scene` (demo map + cubes); `phys_rebuild`
-6. `nav_init` + speed/radius/FOV/eye + `nav_bind_keys` + `look_apply_default_pitch` + `nav_bind_camera`
-7. `scene_set_hook` for EVENTS / PHYSICS / LEVEL / GRAPHICS
-8. PhaseQueue: POLL / SIM / PRESENT → `DemoRunner`
-9. `plat_sdl_init_video` / `sdl_shell_open` / `sdl_platform`
-10. Loop: `app_frame` → `sdl_shell_sync_mouse` → `sdl_shell_present`
+4. `phys_init` / `gfx_init` / `input_init` / `mapui_init` / `look_init` (+ sens / clamp / default pitch / palettes / cube half)
+5. `input_bind` for move + toggle actions; `input_set_mode(PLAY)`
+6. `hybrid_seed_scene` (demo map + cubes); `phys_rebuild`
+7. `nav_init` + speed/radius/FOV/eye + `look_apply_default_pitch` + `nav_bind_camera`
+8. `scene_set_hook` for EVENTS / PHYSICS / LEVEL / GRAPHICS
+9. PhaseQueue: POLL / SIM / PRESENT → `DemoRunner`
+10. `plat_sdl_init_video` / `sdl_shell_open` / `sdl_platform`
+11. Loop: `app_frame` → `sdl_shell_sync_mouse` → `sdl_shell_present`
 
 See package file headers under `engine/*/…jog` for public API notes that match this map.
