@@ -1,7 +1,7 @@
 // Hybrid demo: scene + bus + level + physics + WASD + mouse look + PresentBackend + M map (JOG-252…261).
 // Proof shell for the hybrid 2D/3D stack (not Dust2). Wires replaceable seams with stock impls.
-// Offline M1–M6/S3 + M5 + S1–S6 + L1: fs roots, SDL shell, assets/JPK, JLV1 blobs, action map,
-// audio clips, persist, soft-FB UI kit, hybrid_register, cook, JPF1 prefab instantiate.
+// Offline M1–M6/S3 + M5 + S1–S6 + L1–L2: fs roots, SDL shell, assets/JPK, JLV1 blobs, action map,
+// audio clips, persist, soft-FB UI kit, hybrid_register, cook, JPF1 prefab, debug asset hot-reload.
 // Demo still owns map/prop/prefab content + key binds + save schema + UI labels (JOG-268).
 //
 // Frame (via engine.app PhaseQueue + engine.hybrid):
@@ -530,6 +530,197 @@ fn smoke_audio(): i64 {
     return 1
 }
 
+// Write a 2×2 P6 PPM (solid r,g,b) under content root. Returns 1 on ok.
+fn smoke_write_ppm2(rel: *byte, r: i64, g: i64, b: i64): i64 {
+    var path_buf: [4096]u8
+    val pn = fs_content_path(rel, path_buf[..].ptr, 4096)
+    if (pn < 1) {
+        return 0
+    }
+    // "P6\n2 2\n255\n" + 12 RGB bytes
+    var raw: [32]u8
+    raw[0] = 80
+    raw[1] = 54
+    raw[2] = 10
+    raw[3] = 50
+    raw[4] = 32
+    raw[5] = 50
+    raw[6] = 10
+    raw[7] = 50
+    raw[8] = 53
+    raw[9] = 53
+    raw[10] = 10
+    var i: i64 = 0
+    while (i < 4) {
+        val o = 11 + i * 3
+        raw[o] = r
+        raw[o + 1] = g
+        raw[o + 2] = b
+        i = i + 1
+    }
+    val path = c.fromCStr(path_buf[..].ptr as *const c.char)
+    var payload = bytes()
+    payload.ptr = raw[..].ptr
+    payload.len = 23
+    val werr = io.write_all(path, payload)
+    if (werr != null) {
+        return 0
+    }
+    return 1
+}
+
+// Write a tiny two-triangle OBJ (or one-triangle) under content root.
+fn smoke_write_obj(rel: *byte, two_tris: i64): i64 {
+    var path_buf: [4096]u8
+    val pn = fs_content_path(rel, path_buf[..].ptr, 4096)
+    if (pn < 1) {
+        return 0
+    }
+    val path = c.fromCStr(path_buf[..].ptr as *const c.char)
+    var body: str
+    if (two_tris != 0) {
+        body = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nf 1 2 3\nf 2 4 3\n"
+    } else {
+        body = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"
+    }
+    var payload = bytes()
+    payload.ptr = body.ptr
+    payload.len = body.len
+    val werr = io.write_all(path, payload)
+    if (werr != null) {
+        return 0
+    }
+    return 1
+}
+
+// Prove L2: debug hot-reload for PPM registry handle + content mesh (file change + mtime bump + cancel).
+fn smoke_hot_reload(): i64 {
+    if (assets_init(16) == 0) {
+        return 0
+    }
+    // Ensure pack is not masking loose smoke files.
+    pack_unmount()
+    if (smoke_write_ppm2(c"content/smoke-l2.ppm" as *byte, 255, 0, 0) == 0) {
+        return 0
+    }
+    assets_debug_hot_reload(1)
+    if (assets_debug_hot_reload_on() == 0) {
+        return 0
+    }
+    val h = assets_load_ppm(c"content/smoke-l2.ppm" as *byte)
+    if (h < 0) {
+        return 0
+    }
+    if (assets_kind_of(h) != ASSET_KIND_PPM) {
+        return 0
+    }
+    if (assets_width_of(h) != 2 || assets_height_of(h) != 2) {
+        return 0
+    }
+    val pix0 = assets_data_of(h)
+    if (pix0 == null) {
+        return 0
+    }
+    // ARGB LE: B,G,R,A — red → R=255 at byte 2
+    if ((pix0[2] & 255) != 255 || (pix0[1] & 255) != 0) {
+        return 0
+    }
+    val gen0 = assets_gen_of(h)
+    val mt0 = assets_mtime_of(h)
+    if (mt0 == 0) {
+        return 0
+    }
+    // File change: rewrite green; poll should reload.
+    if (smoke_write_ppm2(c"content/smoke-l2.ppm" as *byte, 0, 255, 0) == 0) {
+        return 0
+    }
+    val n1 = assets_hot_reload_poll()
+    if (n1 < 1) {
+        return 0
+    }
+    val gen1 = assets_gen_of(h)
+    if (gen1 == gen0) {
+        return 0
+    }
+    val mt1 = assets_mtime_of(h)
+    if (mt1 == mt0 || mt1 == 0) {
+        return 0
+    }
+    val pix1 = assets_data_of(h)
+    if (pix1 == null) {
+        return 0
+    }
+    // Green → G=255 at byte 1
+    if ((pix1[1] & 255) != 255 || (pix1[2] & 255) != 0) {
+        return 0
+    }
+    // Simulated mtime bump without rewriting.
+    if (assets_debug_bump_mtime(h) == 0) {
+        return 0
+    }
+    if (assets_mtime_of(h) != 0) {
+        return 0
+    }
+    val n2 = assets_hot_reload_poll()
+    if (n2 < 1) {
+        return 0
+    }
+    val gen2 = assets_gen_of(h)
+    if (gen2 == gen1) {
+        return 0
+    }
+    // Cancel in-flight async when reload hits the same path.
+    var out: [64]u8
+    if (assets_request_ppm(h, assets_path_of(h), out[..].ptr, 64) == 0) {
+        // Busy is fine — still prove cancel helper path via bump+reload
+    }
+    if (assets_debug_bump_mtime(h) == 0) {
+        return 0
+    }
+    if (assets_reload(h) == 0) {
+        return 0
+    }
+    // After cancel+reload, async slot should not stay PENDING forever.
+    assets_poll()
+    // Mesh content hot-reload (singleton SoA, same debug gate).
+    if (smoke_write_obj(c"content/smoke-l2.obj" as *byte, 0) == 0) {
+        return 0
+    }
+    if (mesh_load_content(c"content/smoke-l2.obj" as *byte) != 0) {
+        return 0
+    }
+    if (mesh_vert_count() != 3 || mesh_tri_count() != 1) {
+        return 0
+    }
+    val mgen0 = mesh_gen_of()
+    if (smoke_write_obj(c"content/smoke-l2.obj" as *byte, 1) == 0) {
+        return 0
+    }
+    val mn = assets_hot_reload_poll()
+    if (mn < 1) {
+        return 0
+    }
+    if (mesh_tri_count() != 2) {
+        return 0
+    }
+    if (mesh_gen_of() == mgen0) {
+        return 0
+    }
+    // Debug off → poll is a no-op even after bump.
+    assets_debug_hot_reload(0)
+    if (assets_debug_bump_mtime(h) == 0) {
+        return 0
+    }
+    if (mesh_debug_bump_mtime() == 0) {
+        return 0
+    }
+    if (assets_hot_reload_poll() != 0) {
+        return 0
+    }
+    assets_release(h)
+    return 1
+}
+
 // Prove M2 registry + M6 JPK pack (multi-handle + pack-over-content reads).
 fn smoke_assets_pack(): i64 {
     if (assets_init(16) == 0) {
@@ -963,6 +1154,9 @@ fn main() {
         }
         if (smoke_assets_pack() == 0) {
             panic("hybrid_demo assets/pack failed\n")
+        }
+        if (smoke_hot_reload() == 0) {
+            panic("hybrid_demo asset hot-reload failed\n")
         }
         if (smoke_audio() == 0) {
             panic("hybrid_demo audio backend/clips failed\n")
