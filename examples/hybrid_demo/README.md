@@ -2,6 +2,8 @@
 
 Tile/cube hybrid shell: bus, level, physics, WASD nav, mouse look, PresentBackend CPU (DDA 3D / tiles 2D), and M→map click create/destroy walls. Not Dust2.
 
+Demo-owned content lives in `seed.jog` (arena + prop cubes). Engine packages are configured from `main.jog` (look/nav/mapui/graphics palettes and knobs) — no hybrid sample map inside `engine/`.
+
 Systems overview (frame loop, seams, schemas): [`../../docs/hybrid-systems.md`](../../docs/hybrid-systems.md).
 
 ```bash

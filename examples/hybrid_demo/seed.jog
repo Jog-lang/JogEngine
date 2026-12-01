@@ -1,0 +1,49 @@
+// hybrid_demo content — arena layout + prop cubes (not engine sample content).
+// Uses generic level_seed_room / level_create_wall / level_fill_rect + scene_add_cube.
+
+import jog_engine.engine.scene
+import jog_engine.engine.level
+
+val HYBRID_CUBE_KIND_PROP: i64 = 1
+
+// Bordered room + two pillars + niche wall segment (smoke expects these cells).
+fn hybrid_seed_map(s: *Scene): i64 {
+    if (level_seed_room(s) == 0) {
+        return 0
+    }
+    if (level_create_wall(s, 5, 5) == 0) {
+        return 0
+    }
+    if (level_create_wall(s, 10, 8) == 0) {
+        return 0
+    }
+    if (level_fill_rect(s, 7, 3, 9, 3, LEVEL_TILE_WALL) == 0) {
+        return 0
+    }
+    level_sync_applied(s)
+    return 1
+}
+
+fn hybrid_seed_cubes(s: *Scene): i64 {
+    if (scene_add_cube(s, 3.5, 0.5, 3.5, HYBRID_CUBE_KIND_PROP) < 0) {
+        return 0
+    }
+    if (scene_add_cube(s, 8.0, 0.5, 4.0, HYBRID_CUBE_KIND_PROP) < 0) {
+        return 0
+    }
+    if (scene_add_cube(s, 12.0, 0.5, 12.0, HYBRID_CUBE_KIND_PROP) < 0) {
+        return 0
+    }
+    return 1
+}
+
+fn hybrid_seed_scene(s: *Scene): i64 {
+    level_reset_stats()
+    if (hybrid_seed_map(s) == 0) {
+        return 0
+    }
+    if (hybrid_seed_cubes(s) == 0) {
+        return 0
+    }
+    return 1
+}

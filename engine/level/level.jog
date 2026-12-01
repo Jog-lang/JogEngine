@@ -1,10 +1,11 @@
 // Dynamic tile level model (JOG-254).
 // Package: engine.level — mutate/query API over scene tiles + dirty/rebuild tracking.
 //
-// Owns: dirty flag, applied generation, create/destroy counters, sample maps.
-// Does not own: tile storage (engine.scene), collision bodies (engine.physics).
+// Owns: dirty flag, applied generation, create/destroy counters, generic fill helpers.
+// Does not own: tile storage (engine.scene), collision bodies (engine.physics),
+//               demo/content maps (examples supply via level_load / level_seed_room).
 // SCENE_HOOK_LEVEL + level_rebuild(LevelRunner) flushes dirty → runner (stock:
-// PhysLevelRunner / DemoLevelRunner → phys_rebuild). mapui click-edit calls
+// PhysLevelRunner / demo LevelRunner → phys_rebuild). mapui click-edit calls
 // level_create_wall / level_destroy_wall, which mark dirty for the next SIM flush.
 // Scalar APIs only. Tile ids must stay in sync with SCENE_TILE_* (no cross-pkg alias).
 
@@ -207,7 +208,7 @@ fn level_load(s: *Scene, cells: *byte, w: i64, h: i64): i64 {
     return 1
 }
 
-// Bordered room — generic placeholder (same shape as former scene_seed_room).
+// Bordered room — generic empty shell; demos add props/pillars themselves.
 fn level_seed_room(s: *Scene): i64 {
     if (scene_ok(s) == 0) {
         return 0
@@ -228,27 +229,6 @@ fn level_seed_room(s: *Scene): i64 {
         y = y + 1
     }
     level_dirty_flag = 1
-    return 1
-}
-
-// Small sample arena for hybrid_demo: bordered room + two pillars + a niche wall.
-// Not Dust2 — replaceable content; demos may load their own grids via level_load.
-fn level_sample_map(s: *Scene): i64 {
-    if (level_seed_room(s) == 0) {
-        return 0
-    }
-    // Interior pillars
-    if (level_create_wall(s, 5, 5) == 0) {
-        return 0
-    }
-    if (level_create_wall(s, 10, 8) == 0) {
-        return 0
-    }
-    // Short wall segment (editor/physics hook bait)
-    if (level_fill_rect(s, 7, 3, 9, 3, LEVEL_TILE_WALL) == 0) {
-        return 0
-    }
-    level_sync_applied(s)
     return 1
 }
 

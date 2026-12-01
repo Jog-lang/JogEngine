@@ -5,8 +5,8 @@
 // Floor plane (x,y) matches physics and r3d; Transform3 stores (x, height=0, y_floor).
 // View basis: dir + plane (FOV half-width NAV_DEFAULT_PLANE); yaw via nav_rotate_yaw
 // (sign chosen by engine.look); pitch stored here, applied in r3d_bind_camera.
-// hybrid_demo skips nav_step while mapui is open. Replaceable: NavController.
-// object Nav owns pose; nav_* free fns keep the demo API. No Dust2 types.
+// Demos skip nav_step while mapui is open. Replaceable: NavController.
+// object Nav owns pose; nav_* free fns are the exportable API.
 
 import std.math
 import jog_engine.engine.scene
@@ -30,6 +30,8 @@ object Nav {
     pitch: f64
     speed: f64
     radius: f64
+    plane_scale: f64
+    eye_z: f64
     ready: i64
     key_w: i64
     key_a: i64
@@ -57,9 +59,11 @@ fn nav_init(x: f64, y: f64, dir_x: f64, dir_y: f64): i64 {
     Nav.y = y
     Nav.dir_x = dir_x
     Nav.dir_y = dir_y
+    Nav.plane_scale = NAV_DEFAULT_PLANE
+    Nav.eye_z = NAV_EYE_Z
     // Plane perpendicular to dir (same handedness as r3d / raycaster default).
-    Nav.plane_x = 0.0 - dir_y * NAV_DEFAULT_PLANE
-    Nav.plane_y = dir_x * NAV_DEFAULT_PLANE
+    Nav.plane_x = 0.0 - dir_y * Nav.plane_scale
+    Nav.plane_y = dir_x * Nav.plane_scale
     Nav.pitch = 0.0
     Nav.speed = NAV_DEFAULT_SPEED
     Nav.radius = NAV_DEFAULT_RADIUS
@@ -101,13 +105,40 @@ fn nav_set_radius(r: f64) {
     }
 }
 
+// FOV half-width for camera plane; rebuilds plane from current dir.
+fn nav_set_plane_scale(scale: f64) {
+    Nav.plane_scale = scale
+    if (Nav.plane_scale < 0.05) {
+        Nav.plane_scale = 0.05
+    }
+    Nav.plane_x = 0.0 - Nav.dir_y * Nav.plane_scale
+    Nav.plane_y = Nav.dir_x * Nav.plane_scale
+}
+
+fn nav_set_eye_z(z: f64) {
+    Nav.eye_z = z
+}
+
+fn nav_eye_z_get(): f64 {
+    return Nav.eye_z
+}
+
+fn nav_plane_scale_get(): f64 {
+    return Nav.plane_scale
+}
+
 fn nav_set_pose(x: f64, y: f64, dir_x: f64, dir_y: f64) {
     Nav.x = x
     Nav.y = y
     Nav.dir_x = dir_x
     Nav.dir_y = dir_y
-    Nav.plane_x = 0.0 - dir_y * NAV_DEFAULT_PLANE
-    Nav.plane_y = dir_x * NAV_DEFAULT_PLANE
+    var scale = Nav.plane_scale
+    if (scale < 0.05) {
+        scale = NAV_DEFAULT_PLANE
+        Nav.plane_scale = scale
+    }
+    Nav.plane_x = 0.0 - dir_y * scale
+    Nav.plane_y = dir_x * scale
 }
 
 // Rotate view basis (dir + plane) by yaw radians. Sign is chosen by engine.look.
@@ -255,7 +286,7 @@ fn nav_step(s: *Scene, dt: f64) {
 // Push floor pose + pitch into engine.render3d camera (used by gfx DDA).
 fn nav_bind_camera() {
     r3d_bind_camera(Nav.x, Nav.y, Nav.dir_x, Nav.dir_y, Nav.plane_x, Nav.plane_y, Nav.pitch)
-    r3d_bind_eye_z(NAV_EYE_Z)
+    r3d_bind_eye_z(Nav.eye_z)
 }
 
 // Sync floor pose into World Transform3 as (x, height=0, y_floor); yaw unused (0).

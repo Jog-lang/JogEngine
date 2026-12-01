@@ -8,7 +8,7 @@
 // Replaceable seams: PresentBackend (begin/present_2d/present_3d/end),
 //   GraphicsBackend.present, SoftGraphics stock. VulkanPresent is shape-compatible
 //   but still draws CPU until a real GPU path binds. Gated by SCENE_HOOK_GRAPHICS.
-// Scalar APIs only. No Dust2.
+// Palette + cube half-extent are demo-configured after gfx_init. Scalar APIs only.
 
 import std.bytes
 import std.math
@@ -34,7 +34,7 @@ val GFX_BACKEND_VULKAN: i64 = 1
 val GFX_VIEW_3D: i64 = 1
 val GFX_VIEW_2D: i64 = 2
 
-// Package singleton soft FB + present counters (JOG-266).
+// Package singleton soft FB + present counters + palette (JOG-266 / JOG-268).
 object Gfx {
     fb: *byte
     fb_w: i64
@@ -48,6 +48,15 @@ object Gfx {
     dda_cols: i64
     tiles_2d: i64
     depth: *byte
+    clear_argb: i64
+    floor_argb: i64
+    wall0_argb: i64
+    wall1_argb: i64
+    tile_empty_argb: i64
+    tile_floor_argb: i64
+    tile_wall_argb: i64
+    player_argb: i64
+    cube_half: f64
 }
 
 // Present seam: begin/end + 2D/3D draws (iface method indices fixed in JogCompiler).
@@ -93,8 +102,45 @@ fn gfx_init(fb_w: i64, fb_h: i64): i64 {
     Gfx.walls_drawn = 0
     Gfx.dda_cols = 0
     Gfx.tiles_2d = 0
+    Gfx.clear_argb = GFX_CLEAR_ARGB
+    Gfx.floor_argb = GFX_FLOOR_ARGB
+    Gfx.wall0_argb = GFX_WALL0_ARGB
+    Gfx.wall1_argb = GFX_WALL1_ARGB
+    Gfx.tile_empty_argb = GFX_2D_EMPTY
+    Gfx.tile_floor_argb = GFX_2D_FLOOR
+    Gfx.tile_wall_argb = GFX_2D_WALL
+    Gfx.player_argb = 4294956800
+    Gfx.cube_half = GFX_CUBE_HALF
     Gfx.ready = 1
     return 1
+}
+
+// Soft-mesh prop half-extent (world units). Call after gfx_init.
+fn gfx_set_cube_half(half: f64) {
+    Gfx.cube_half = half
+    if (Gfx.cube_half < 0.05) {
+        Gfx.cube_half = 0.05
+    }
+}
+
+fn gfx_cube_half_get(): f64 {
+    return Gfx.cube_half
+}
+
+// DDA sky/floor/wall palette (ARGB). Call after gfx_init.
+fn gfx_set_palette_3d(clear_argb: i64, floor_argb: i64, wall0_argb: i64, wall1_argb: i64) {
+    Gfx.clear_argb = clear_argb
+    Gfx.floor_argb = floor_argb
+    Gfx.wall0_argb = wall0_argb
+    Gfx.wall1_argb = wall1_argb
+}
+
+// Full-frame 2D tile palette + player marker (ARGB). Call after gfx_init.
+fn gfx_set_palette_2d(empty_argb: i64, floor_argb: i64, wall_argb: i64, player_argb: i64) {
+    Gfx.tile_empty_argb = empty_argb
+    Gfx.tile_floor_argb = floor_argb
+    Gfx.tile_wall_argb = wall_argb
+    Gfx.player_argb = player_argb
 }
 
 fn gfx_ok(): i64 {
@@ -330,15 +376,15 @@ fn gfx_dda_walls_cam(s: *Scene, cam_x: f64, cam_y: f64) {
         if (draw_end >= fb_h) {
             draw_end = fb_h - 1
         }
-        var wall_argb = GFX_WALL0_ARGB
+        var wall_argb = Gfx.wall0_argb
         if (side != 0) {
-            wall_argb = GFX_WALL1_ARGB
+            wall_argb = Gfx.wall1_argb
         }
         var y: i64 = 0
         while (y < fb_h) {
-            var pix = GFX_FLOOR_ARGB
+            var pix = Gfx.floor_argb
             if (y < draw_start) {
-                pix = GFX_CLEAR_ARGB
+                pix = Gfx.clear_argb
             } else {
                 if (y <= draw_end) {
                     pix = wall_argb
@@ -364,7 +410,7 @@ fn gfx_draw_scene_cubes(s: *Scene) {
     while (i < n) {
         val cx = scene_cube_x(s, i)
         val cz = scene_cube_z(s, i)
-        r3d_softmesh_draw_at(Gfx.fb, Gfx.fb_w, Gfx.fb_h, cx, cz, GFX_CUBE_HALF, 0.35)
+        r3d_softmesh_draw_at(Gfx.fb, Gfx.fb_w, Gfx.fb_h, cx, cz, Gfx.cube_half, 0.35)
         i = i + 1
     }
     Gfx.cubes_drawn = Gfx.cubes_drawn + n
@@ -387,19 +433,19 @@ fn gfx_draw_tiles_2d(s: *Scene) {
     if (cell_h < 1) {
         cell_h = 1
     }
-    gfx_clear_fb(GFX_2D_EMPTY)
+    gfx_clear_fb(Gfx.tile_empty_argb)
     var drawn: i64 = 0
     var ty: i64 = 0
     while (ty < mh) {
         var tx: i64 = 0
         while (tx < mw) {
             val tid = level_get(s, tx, ty)
-            var argb = GFX_2D_EMPTY
+            var argb = Gfx.tile_empty_argb
             if (tid == LEVEL_TILE_FLOOR) {
-                argb = GFX_2D_FLOOR
+                argb = Gfx.tile_floor_argb
             }
             if (tid == LEVEL_TILE_WALL) {
-                argb = GFX_2D_WALL
+                argb = Gfx.tile_wall_argb
             }
             gfx_fill_rect(tx * cell_w, ty * cell_h, cell_w, cell_h, argb)
             drawn = drawn + 1
@@ -410,7 +456,7 @@ fn gfx_draw_tiles_2d(s: *Scene) {
     val px = (r3d_cam_x() as i64)
     val py = (r3d_cam_y() as i64)
     if (px >= 0 && py >= 0 && px < mw && py < mh) {
-        gfx_fill_rect(px * cell_w + cell_w / 4, py * cell_h + cell_h / 4, cell_w / 2, cell_h / 2, 4294956800)
+        gfx_fill_rect(px * cell_w + cell_w / 4, py * cell_h + cell_h / 4, cell_w / 2, cell_h / 2, Gfx.player_argb)
     }
     Gfx.tiles_2d = Gfx.tiles_2d + drawn
 }

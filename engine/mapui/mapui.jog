@@ -1,12 +1,12 @@
 // 2D map overlay + mouse-lock + click edit (JOG-257/258).
 // Package: engine.mapui — top-down editor overlay on the shared PresentBackend fb.
 //
-// Toggle key (hybrid: Scancode.M) edge-triggers open/close. While open:
+// Toggle key (bound via mapui_bind_toggle_key) edge-triggers open/close. While open:
 //   wants_mouse_lock=0 (demo unlocks relative mouse); look ignored; nav_step skipped.
 //   Left-click in fb space → wall↔floor via level_create/destroy_wall (dirties level).
 // Draw: mapui_draw after gfx_present into the same ARGB fb (corner panel, not full 2D view).
 // Distinct from gfx GFX_VIEW_2D (full-frame top-down). Replaceable: MapUiController.
-// No Dust2. Scalar APIs only.
+// Palette/layout are demo-configured. Scalar APIs only.
 
 import std.bytes
 import jog_engine.engine.scene
@@ -23,7 +23,7 @@ val MAPUI_CLICK_MISS: i64 = 0
 val MAPUI_CLICK_CREATE: i64 = 1
 val MAPUI_CLICK_DESTROY: i64 = 2
 
-// Package singleton overlay/editor state (JOG-266).
+// Package singleton overlay/editor state + palette (JOG-266 / JOG-268).
 object MapUi {
     ready: i64
     open: i64
@@ -41,6 +41,12 @@ object MapUi {
     last_tx: i64
     last_ty: i64
     last_click: i64
+    wall_argb: i64
+    floor_argb: i64
+    empty_argb: i64
+    player_argb: i64
+    panel_argb: i64
+    border_argb: i64
 }
 
 // Replaceable seam — demos may swap; DefaultMapUi is stock.
@@ -67,6 +73,12 @@ fn mapui_init(): i64 {
     MapUi.last_tx = 0 - 1
     MapUi.last_ty = 0 - 1
     MapUi.last_click = 0
+    MapUi.wall_argb = MAPUI_WALL_ARGB
+    MapUi.floor_argb = MAPUI_FLOOR_ARGB
+    MapUi.empty_argb = MAPUI_EMPTY_ARGB
+    MapUi.player_argb = MAPUI_PLAYER_ARGB
+    MapUi.panel_argb = MAPUI_PANEL_ARGB
+    MapUi.border_argb = MAPUI_BORDER_ARGB
     MapUi.ready = 1
     return 1
 }
@@ -89,6 +101,16 @@ fn mapui_set_layout(origin_x: i64, origin_y: i64, cell: i64) {
     } else {
         MapUi.cell = cell
     }
+}
+
+// Overlay tile/panel palette (ARGB). Call after mapui_init.
+fn mapui_set_palette(wall_argb: i64, floor_argb: i64, empty_argb: i64, player_argb: i64, panel_argb: i64, border_argb: i64) {
+    MapUi.wall_argb = wall_argb
+    MapUi.floor_argb = floor_argb
+    MapUi.empty_argb = empty_argb
+    MapUi.player_argb = player_argb
+    MapUi.panel_argb = panel_argb
+    MapUi.border_argb = border_argb
 }
 
 fn mapui_visible(): i64 {
@@ -276,20 +298,20 @@ fn mapui_draw(s: *Scene, fb: *byte, fb_w: i64, fb_h: i64, player_x: f64, player_
     val ox = MapUi.origin_x
     val oy = MapUi.origin_y
     // Panel backdrop
-    mapui_fill_rect(fb, fb_w, fb_h, ox - 2, oy - 2, mw * cell + 4, mh * cell + 4, MAPUI_PANEL_ARGB)
-    mapui_fill_rect(fb, fb_w, fb_h, ox - 1, oy - 1, mw * cell + 2, mh * cell + 2, MAPUI_BORDER_ARGB)
+    mapui_fill_rect(fb, fb_w, fb_h, ox - 2, oy - 2, mw * cell + 4, mh * cell + 4, MapUi.panel_argb)
+    mapui_fill_rect(fb, fb_w, fb_h, ox - 1, oy - 1, mw * cell + 2, mh * cell + 2, MapUi.border_argb)
 
     var ty: i64 = 0
     while (ty < mh) {
         var tx: i64 = 0
         while (tx < mw) {
             val tid = level_get(s, tx, ty)
-            var argb = MAPUI_EMPTY_ARGB
+            var argb = MapUi.empty_argb
             if (tid == LEVEL_TILE_FLOOR) {
-                argb = MAPUI_FLOOR_ARGB
+                argb = MapUi.floor_argb
             }
             if (tid == LEVEL_TILE_WALL) {
-                argb = MAPUI_WALL_ARGB
+                argb = MapUi.wall_argb
             }
             mapui_fill_rect(fb, fb_w, fb_h, ox + tx * cell, oy + ty * cell, cell, cell, argb)
             tx = tx + 1
@@ -305,9 +327,9 @@ fn mapui_draw(s: *Scene, fb: *byte, fb_w: i64, fb_h: i64, player_x: f64, player_
         val my = oy + py * cell + cell / 4
         val ms = cell / 2
         if (ms < 1) {
-            mapui_put_px(fb, fb_w, fb_h, ox + px * cell, oy + py * cell, MAPUI_PLAYER_ARGB)
+            mapui_put_px(fb, fb_w, fb_h, ox + px * cell, oy + py * cell, MapUi.player_argb)
         } else {
-            mapui_fill_rect(fb, fb_w, fb_h, mx, my, ms, ms, MAPUI_PLAYER_ARGB)
+            mapui_fill_rect(fb, fb_w, fb_h, mx, my, ms, ms, MapUi.player_argb)
         }
     }
     MapUi.draw_count = MapUi.draw_count + 1

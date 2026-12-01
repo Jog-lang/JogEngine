@@ -1,11 +1,11 @@
-// engine.render3d — per-pixel Z + indexed mesh draw (dust2).
+// engine.render3d — per-pixel Z + indexed mesh draw.
 
 import std.math
 import jog_engine.engine.assets
 
 val ARGB_OPAQUE: i64 = 4278190080
 
-// --- Full per-pixel Z + indexed mesh draw (dust2 FPS). Cube path keeps column depth. ---
+// --- Full per-pixel Z + indexed mesh draw. Cube path keeps column depth. ---
 
 var r3d_eye_z: f64 = 0.5
 var r3d_zbuf: *byte = null
