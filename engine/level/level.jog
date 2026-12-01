@@ -1,15 +1,18 @@
 // Dynamic tile level model (JOG-254).
 // Package: engine.level — mutate/query API over scene tiles + dirty/rebuild tracking.
 //
-// Owns: dirty flag, applied generation, create/destroy counters, generic fill helpers.
+// Owns: dirty flag, applied generation, create/destroy counters, generic fill helpers,
+//       JLV1 file save/load via engine.fs (content + user roots).
 // Does not own: tile storage (engine.scene), collision bodies (engine.physics),
 //               demo/content maps (examples supply via level_load / level_seed_room).
 // SCENE_HOOK_LEVEL + level_rebuild(LevelRunner) flushes dirty → runner (stock:
 // PhysLevelRunner / demo LevelRunner → phys_rebuild). mapui click-edit calls
 // level_create_wall / level_destroy_wall, which mark dirty for the next SIM flush.
 // Scalar APIs only. Tile ids must stay in sync with SCENE_TILE_* (no cross-pkg alias).
+// Offline M3: level_save / level_load_file / level_load_user wrap scene_*_blob.
 
 import jog_engine.engine.scene
+import jog_engine.engine.fs
 
 // Tile ids — keep in sync with SCENE_TILE_* (literals: top-level val can't alias cross-pkg).
 val LEVEL_TILE_EMPTY: i64 = 0
@@ -255,4 +258,99 @@ struct LevelNopRunner {
 
 fn *LevelNopRunner.on_rebuild(s: *Scene, ud: *byte) {
     // Intentionally empty — smoke without a host; prefer PhysLevelRunner for collision.
+}
+
+// ---------------------------------------------------------------------------
+// Offline Must M3 — JLV1 blob file IO under engine.fs roots.
+// Content root: cooked/shipped maps (level_load_file).
+// User root: writable saves (level_save / level_load_user).
+// After load/reset, dirty is set so level_rebuild → phys_rebuild on next flush.
+// ---------------------------------------------------------------------------
+
+val LEVEL_BLOB_FILE_CAP: i64 = 65536
+
+object LevelBlob {
+    buf: *byte
+}
+
+fn level_blob_buf(): *byte {
+    if (LevelBlob.buf == null) {
+        LevelBlob.buf = alloc(LEVEL_BLOB_FILE_CAP)
+    }
+    return LevelBlob.buf
+}
+
+// Apply in-memory JLV1 blob; marks dirty. Returns 1 on ok.
+fn level_apply_blob(s: *Scene, data: *byte, nbytes: i64): i64 {
+    if (scene_load_blob(s, data, nbytes) == 0) {
+        return 0
+    }
+    level_dirty_flag = 1
+    return 1
+}
+
+// scene_reset + dirty + clear create/destroy counters.
+fn level_reset_scene(s: *Scene) {
+    scene_reset(s)
+    level_dirty_flag = 1
+    level_reset_stats()
+}
+
+// Write JLV1 under user-root/rel (uses SceneBlob spawn). Returns 1 on ok.
+fn level_save(s: *Scene, rel: *byte): i64 {
+    if (scene_ok(s) == 0 || rel == null) {
+        return 0
+    }
+    val buf = level_blob_buf()
+    if (buf == null) {
+        return 0
+    }
+    val n = scene_save_blob(s, buf, LEVEL_BLOB_FILE_CAP)
+    if (n < 1) {
+        return 0
+    }
+    return fs_write_user(rel, buf, n)
+}
+
+// Load JLV1 from content-root/rel. Marks dirty. Returns 1 on ok.
+fn level_load_file(s: *Scene, rel: *byte): i64 {
+    if (scene_ok(s) == 0 || rel == null) {
+        return 0
+    }
+    val buf = level_blob_buf()
+    if (buf == null) {
+        return 0
+    }
+    val n = fs_open_content(rel, buf, LEVEL_BLOB_FILE_CAP)
+    if (n < 1) {
+        return 0
+    }
+    return level_apply_blob(s, buf, n)
+}
+
+// Load JLV1 from user-root/rel (save round-trip). Marks dirty. Returns 1 on ok.
+fn level_load_user(s: *Scene, rel: *byte): i64 {
+    if (scene_ok(s) == 0 || rel == null) {
+        return 0
+    }
+    val buf = level_blob_buf()
+    if (buf == null) {
+        return 0
+    }
+    val n = fs_open_user(rel, buf, LEVEL_BLOB_FILE_CAP)
+    if (n < 1) {
+        return 0
+    }
+    return level_apply_blob(s, buf, n)
+}
+
+// Load from user (or content) then flush LevelRunner (phys rebuild). Returns 1 on ok.
+fn level_load_user_rebuild(s: *Scene, rel: *byte, runner: LevelRunner, ud: *byte): i64 {
+    if (level_load_user(s, rel) == 0) {
+        return 0
+    }
+    // Ensure hook gate sees a rebuild even if applied gen already lagged.
+    level_dirty_flag = 1
+    level_rebuild(s, runner, ud)
+    return 1
 }

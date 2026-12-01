@@ -11,7 +11,8 @@
 // Callers (see examples/hybrid_demo): scene_init → bind world/hooks → seed via
 // engine.level → each frame scene_events_* / scene_*_step gates + sibling procs.
 // Invariants: tiles OOB reads as WALL (solid); gen bumps on any mutate; scalar/SoA
-// only on the hot path (no struct returns). JOG-253…259 leave hooks.
+// only on the hot path (no struct returns). Offline M3/S3: JLV1 blob save/load +
+// scene_reset / scene_load_blob (phys rebuild via level_rebuild). JOG-253…259 leave hooks.
 
 import std.bytes
 
@@ -412,4 +413,207 @@ fn scene_graphics_present(s: *Scene, dt: f64) {
     if (scene_has_hook(s, SCENE_HOOK_GRAPHICS) == 0) {
         return
     }
+}
+
+// ---------------------------------------------------------------------------
+// Offline Must M3/S3 — JLV1 level/scene blob + reset/load host API.
+// Format (little-endian):
+//   magic "JLV1" (4) + u32 version(=1) + u32 map_w + u32 map_h + u32 cube_n
+//   + u32 flags (bit0 = has_spawn)
+//   + i64 spawn_x/y/dir_x/dir_y milli (MILLI_SCALE)
+//   + tile bytes (map_w * map_h)
+//   + cubes: each i64 x/y/z milli + i64 kind
+// Dims must match the live Scene (no resize). After load, gen bumps so
+// level_needs_rebuild trips; demos call level_rebuild → phys_rebuild.
+// Spawn is stored in SceneBlob (not Scene) — apply via nav_set_pose yourself.
+// ---------------------------------------------------------------------------
+
+val SCENE_BLOB_MAGIC0: i64 = 74
+val SCENE_BLOB_MAGIC1: i64 = 76
+val SCENE_BLOB_MAGIC2: i64 = 86
+val SCENE_BLOB_MAGIC3: i64 = 49
+val SCENE_BLOB_VERSION: i64 = 1
+val SCENE_BLOB_FLAG_SPAWN: i64 = 1
+val SCENE_BLOB_HEADER: i64 = 56
+
+object SceneBlob {
+    spawn_x: f64
+    spawn_y: f64
+    spawn_dx: f64
+    spawn_dy: f64
+    has_spawn: i64
+}
+
+fn scene_blob_spawn_x(): f64 {
+    return SceneBlob.spawn_x
+}
+
+fn scene_blob_spawn_y(): f64 {
+    return SceneBlob.spawn_y
+}
+
+fn scene_blob_spawn_dx(): f64 {
+    return SceneBlob.spawn_dx
+}
+
+fn scene_blob_spawn_dy(): f64 {
+    return SceneBlob.spawn_dy
+}
+
+fn scene_blob_has_spawn(): i64 {
+    return SceneBlob.has_spawn
+}
+
+fn scene_set_blob_spawn(x: f64, y: f64, dx: f64, dy: f64) {
+    SceneBlob.spawn_x = x
+    SceneBlob.spawn_y = y
+    SceneBlob.spawn_dx = dx
+    SceneBlob.spawn_dy = dy
+    SceneBlob.has_spawn = 1
+}
+
+// Bytes required to serialize current tiles + cubes (+ header/spawn).
+fn scene_blob_size(s: *Scene): i64 {
+    if (scene_ok(s) == 0) {
+        return 0 - 1
+    }
+    return SCENE_BLOB_HEADER + s.map_w * s.map_h + s.cube_n * 32
+}
+
+// Clear tiles + cubes; bump gen. Keeps world bind, hooks, and dims.
+fn scene_reset(s: *Scene) {
+    if (s == null) {
+        return
+    }
+    scene_clear_tiles(s)
+    scene_clear_cubes(s)
+}
+
+// Serialize scene (+ optional SceneBlob spawn) into dest. Returns nbytes or -1.
+fn scene_save_blob(s: *Scene, dest: *byte, cap: i64): i64 {
+    if (scene_ok(s) == 0 || dest == null) {
+        return 0 - 1
+    }
+    val need = scene_blob_size(s)
+    if (need < 0 || need > cap) {
+        return 0 - 1
+    }
+    dest[0] = SCENE_BLOB_MAGIC0
+    dest[1] = SCENE_BLOB_MAGIC1
+    dest[2] = SCENE_BLOB_MAGIC2
+    dest[3] = SCENE_BLOB_MAGIC3
+    bytes.write_u32_le(dest, 4, SCENE_BLOB_VERSION)
+    bytes.write_u32_le(dest, 8, s.map_w)
+    bytes.write_u32_le(dest, 12, s.map_h)
+    bytes.write_u32_le(dest, 16, s.cube_n)
+    var flags: i64 = 0
+    if (SceneBlob.has_spawn != 0) {
+        flags = SCENE_BLOB_FLAG_SPAWN
+    }
+    bytes.write_u32_le(dest, 20, flags)
+    val sx = (SceneBlob.spawn_x * MILLI_SCALE) as i64
+    val sy = (SceneBlob.spawn_y * MILLI_SCALE) as i64
+    val sdx = (SceneBlob.spawn_dx * MILLI_SCALE) as i64
+    val sdy = (SceneBlob.spawn_dy * MILLI_SCALE) as i64
+    bytes.write_u64_le(dest, 24, sx)
+    bytes.write_u64_le(dest, 32, sy)
+    bytes.write_u64_le(dest, 40, sdx)
+    bytes.write_u64_le(dest, 48, sdy)
+    val cells = s.map_w * s.map_h
+    var i: i64 = 0
+    while (i < cells) {
+        dest[SCENE_BLOB_HEADER + i] = s.tiles[i] & 255
+        i = i + 1
+    }
+    var off = SCENE_BLOB_HEADER + cells
+    var c: i64 = 0
+    while (c < s.cube_n) {
+        val xm = (scene_cube_x(s, c) * MILLI_SCALE) as i64
+        val ym = (scene_cube_y(s, c) * MILLI_SCALE) as i64
+        val zm = (scene_cube_z(s, c) * MILLI_SCALE) as i64
+        val kind = scene_cube_kind(s, c)
+        bytes.write_u64_le(dest, off, xm)
+        bytes.write_u64_le(dest, off + 8, ym)
+        bytes.write_u64_le(dest, off + 16, zm)
+        bytes.write_u64_le(dest, off + 24, kind)
+        off = off + 32
+        c = c + 1
+    }
+    return need
+}
+
+// Replace tiles + cubes from a JLV1 blob. Dims must match. Returns 1 on ok.
+fn scene_load_blob(s: *Scene, data: *byte, nbytes: i64): i64 {
+    if (scene_ok(s) == 0 || data == null || nbytes < SCENE_BLOB_HEADER) {
+        return 0
+    }
+    if ((data[0] & 255) != SCENE_BLOB_MAGIC0) {
+        return 0
+    }
+    if ((data[1] & 255) != SCENE_BLOB_MAGIC1) {
+        return 0
+    }
+    if ((data[2] & 255) != SCENE_BLOB_MAGIC2) {
+        return 0
+    }
+    if ((data[3] & 255) != SCENE_BLOB_MAGIC3) {
+        return 0
+    }
+    val ver = bytes.read_u32_le(data, 4)
+    if (ver != SCENE_BLOB_VERSION) {
+        return 0
+    }
+    val mw = bytes.read_u32_le(data, 8)
+    val mh = bytes.read_u32_le(data, 12)
+    val cn = bytes.read_u32_le(data, 16)
+    val flags = bytes.read_u32_le(data, 20)
+    if (mw != s.map_w || mh != s.map_h) {
+        return 0
+    }
+    if (cn < 0 || cn > s.cube_cap) {
+        return 0
+    }
+    val cells = mw * mh
+    val need = SCENE_BLOB_HEADER + cells + cn * 32
+    if (nbytes < need) {
+        return 0
+    }
+    // Tiles — poke without per-cell bump; one bump at end via clear/add path.
+    var i: i64 = 0
+    while (i < cells) {
+        s.tiles[i] = data[SCENE_BLOB_HEADER + i] & 255
+        i = i + 1
+    }
+    s.cube_n = 0
+    var off = SCENE_BLOB_HEADER + cells
+    var c: i64 = 0
+    while (c < cn) {
+        val xm = bytes.read_u64_le(data, off)
+        val ym = bytes.read_u64_le(data, off + 8)
+        val zm = bytes.read_u64_le(data, off + 16)
+        val kind = bytes.read_u64_le(data, off + 24)
+        val x = (xm as f64) / MILLI_SCALE
+        val y = (ym as f64) / MILLI_SCALE
+        val z = (zm as f64) / MILLI_SCALE
+        if (scene_add_cube(s, x, y, z, kind) < 0) {
+            return 0
+        }
+        off = off + 32
+        c = c + 1
+    }
+    if ((flags & SCENE_BLOB_FLAG_SPAWN) != 0) {
+        val sx = bytes.read_u64_le(data, 24)
+        val sy = bytes.read_u64_le(data, 32)
+        val sdx = bytes.read_u64_le(data, 40)
+        val sdy = bytes.read_u64_le(data, 48)
+        SceneBlob.spawn_x = (sx as f64) / MILLI_SCALE
+        SceneBlob.spawn_y = (sy as f64) / MILLI_SCALE
+        SceneBlob.spawn_dx = (sdx as f64) / MILLI_SCALE
+        SceneBlob.spawn_dy = (sdy as f64) / MILLI_SCALE
+        SceneBlob.has_spawn = 1
+    } else {
+        SceneBlob.has_spawn = 0
+    }
+    scene_bump(s)
+    return 1
 }
