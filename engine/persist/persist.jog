@@ -1,0 +1,122 @@
+// engine.persist — save/settings blobs under user root (offline Should S2).
+// Package: engine.persist — capped write/read via engine.fs user dir.
+//
+// Game owns schema (binary or text); engine only enforces PERSIST_BLOB_CAP and
+// routes relative paths under the writable user root (Godot user:// spirit).
+// No JSON codec required — demos define layout. Level/scene blobs stay in
+// engine.level / engine.scene; this package is for settings + player saves.
+
+import jog_engine.engine.fs
+
+val PERSIST_BLOB_CAP: i64 = 65536
+
+// Package singleton — ready + last IO sizes/counts for smoke.
+object Persist {
+    ready: i64
+    last_write: i64
+    last_read: i64
+    write_count: i64
+    read_count: i64
+}
+
+fn persist_ok(): i64 {
+    return Persist.ready
+}
+
+fn persist_last_write(): i64 {
+    return Persist.last_write
+}
+
+fn persist_last_read(): i64 {
+    return Persist.last_read
+}
+
+fn persist_write_count(): i64 {
+    return Persist.write_count
+}
+
+fn persist_read_count(): i64 {
+    return Persist.read_count
+}
+
+fn persist_cap(): i64 {
+    return PERSIST_BLOB_CAP
+}
+
+fn persist_reset_stats() {
+    Persist.last_write = 0
+    Persist.last_read = 0
+    Persist.write_count = 0
+    Persist.read_count = 0
+}
+
+// Ensure fs buffers exist; user root must still be set by the demo/game.
+fn persist_init(): i64 {
+    if (fs_ok() == 0) {
+        if (fs_init() == 0) {
+            return 0
+        }
+    }
+    Persist.ready = 1
+    return 1
+}
+
+fn persist_clamp_cap(cap: i64): i64 {
+    if (cap < 0) {
+        return 0
+    }
+    if (cap > PERSIST_BLOB_CAP) {
+        return PERSIST_BLOB_CAP
+    }
+    return cap
+}
+
+// True when user-root/rel exists.
+fn persist_exists(rel: *byte): i64 {
+    if (Persist.ready == 0 || rel == null) {
+        return 0
+    }
+    return fs_user_exists(rel)
+}
+
+// Write nbytes from data to user-root/rel. Rejects nbytes > PERSIST_BLOB_CAP.
+// Returns 1 on ok, 0 on fail.
+fn persist_write(rel: *byte, data: *byte, nbytes: i64): i64 {
+    if (Persist.ready == 0 || rel == null || data == null || nbytes < 0) {
+        return 0
+    }
+    if (nbytes > PERSIST_BLOB_CAP) {
+        return 0
+    }
+    if (fs_user_root_len() < 1) {
+        return 0
+    }
+    if (fs_write_user(rel, data, nbytes) == 0) {
+        return 0
+    }
+    Persist.last_write = nbytes
+    Persist.write_count = Persist.write_count + 1
+    return 1
+}
+
+// Read up to min(cap, PERSIST_BLOB_CAP) bytes from user-root/rel into dest.
+// Returns nbytes read, or -1 on fail / missing.
+fn persist_read(rel: *byte, dest: *byte, cap: i64): i64 {
+    if (Persist.ready == 0 || rel == null || dest == null) {
+        return 0 - 1
+    }
+    val use = persist_clamp_cap(cap)
+    if (use <= 0) {
+        return 0 - 1
+    }
+    if (fs_user_root_len() < 1) {
+        return 0 - 1
+    }
+    val n = fs_open_user(rel, dest, use)
+    if (n < 0) {
+        return 0 - 1
+    }
+    Persist.last_read = n
+    Persist.read_count = Persist.read_count + 1
+    return n
+}

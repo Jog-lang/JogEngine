@@ -29,6 +29,7 @@ export engine.collision
 export engine.render2d
 export engine.render3d
 export engine.audio
+export engine.persist
 
 # timing uses jog_sdl.sdl GetTicks/Delay.
 require jog_sdl ./deps/jog_sdl-0.1.5.jogz

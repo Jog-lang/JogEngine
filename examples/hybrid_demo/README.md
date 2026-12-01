@@ -2,7 +2,7 @@
 
 Tile/cube hybrid shell: bus, level, physics, WASD nav, mouse look, PresentBackend CPU (DDA 3D / tiles 2D), and M→map click create/destroy walls. Not Dust2.
 
-Demo-owned content lives in `seed.jog` (arena + prop cubes) plus `content/` / `content.jpk` (M2/M6 assets). Engine packages are configured from `main.jog` (look/nav/mapui/graphics palettes, `engine.input` action binds) — no hybrid sample map inside `engine/` (JOG-268). Uses `engine.fs`, `engine.platform_sdl`, `engine.assets` (registry + JPK1), JLV1 level blob save/load, and M5 action map (`input_bind` → nav/look/mapui).
+Demo-owned content lives in `seed.jog` (arena + prop cubes) plus `content/` / `content.jpk` (M2/M6 assets). Engine packages are configured from `main.jog` (look/nav/mapui/graphics palettes, `engine.input` action binds) — no hybrid sample map inside `engine/` (JOG-268). Uses `engine.fs`, `engine.platform_sdl`, `engine.assets` (registry + JPK1), JLV1 level blob save/load, M5 action map (`input_bind` → nav/look/mapui), S1 audio, and S2 `engine.persist` settings blobs.
 
 Systems overview (frame loop, seams, schemas): [`../../docs/hybrid-systems.md`](../../docs/hybrid-systems.md).
 
@@ -24,4 +24,4 @@ JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 # (cd ../.. && ./scripts/assemble-dist.sh hybrid_demo)
 ```
 
-Expect `hybrid_demo smoke ok`. Smoke covers fs roots, multi-handle registry + JPK pack, JLV1 level blob save/reset/load + phys rebuild, action-map WASD + M toggle, silent `AudioBackend` + beep clip, look clamp, map click-edit, DDA. CPU PresentBackend DDA walls + soft cubes; relative mouse look while play mode; M opens map; left-click tiles to create/destroy walls.
+Expect `hybrid_demo smoke ok`. Smoke covers fs roots, multi-handle registry + JPK pack, JLV1 level blob save/reset/load + phys rebuild, action-map WASD + M toggle, silent `AudioBackend` + beep clip, persist settings blob round-trip, look clamp, map click-edit, DDA. CPU PresentBackend DDA walls + soft cubes; relative mouse look while play mode; M opens map; left-click tiles to create/destroy walls.
