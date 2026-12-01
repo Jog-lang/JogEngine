@@ -1,6 +1,6 @@
 // Hybrid demo: scene + bus + level + physics + WASD + mouse look + PresentBackend + M map (JOG-252…261).
 // Proof shell for the hybrid 2D/3D stack (not Dust2). Wires replaceable seams with stock impls.
-// Offline M1/M4/M2/M6: engine.fs roots + platform_sdl shell + assets registry + JPK pack.
+// Offline M1–M6/S3: fs roots, SDL shell, assets/JPK, JLV1 level blob save/load + scene reset.
 // Demo still owns map/prop content (JOG-268) via seed.jog / content/ / content.jpk.
 //
 // Frame (via engine.app PhaseQueue):
@@ -117,6 +117,91 @@ fn smoke_fs_roots(): i64 {
     var head: [32]u8
     val cn = fs_open_content(c"jog.mod" as *byte, head[..].ptr, 32)
     if (cn < 1) {
+        return 0
+    }
+    return 1
+}
+
+// Prove M3/S3: JLV1 save under user root → scene reset → load + phys rebuild.
+fn smoke_level_blob(s: *Scene): i64 {
+    if (scene_ok(s) == 0) {
+        return 0
+    }
+    val walls_before = level_wall_count(s)
+    val cubes_before = scene_cube_count(s)
+    if (walls_before < 1 || cubes_before < 1) {
+        return 0
+    }
+    if (level_get(s, 4, 4) != LEVEL_TILE_WALL) {
+        return 0
+    }
+    // Spawn snapshot from live nav (demo-owned pose schema).
+    scene_set_blob_spawn(nav_pos_x(), nav_pos_y(), nav_dir_x_get(), nav_dir_y_get())
+    if (level_save(s, c"smoke-m3.jlv" as *byte) == 0) {
+        return 0
+    }
+    // S3 reset: wipe tiles/cubes; dirty for rebuild.
+    level_reset_scene(s)
+    if (scene_cube_count(s) != 0) {
+        return 0
+    }
+    if (level_get(s, 4, 4) == LEVEL_TILE_WALL) {
+        return 0
+    }
+    if (level_dirty() == 0) {
+        return 0
+    }
+    var level_runner = phys_level_runner()
+    val rebuilds_before = phys_rebuilds()
+    if (level_load_user_rebuild(s, c"smoke-m3.jlv" as *byte, level_runner as LevelRunner, null) == 0) {
+        return 0
+    }
+    if (level_wall_count(s) != walls_before) {
+        return 0
+    }
+    if (scene_cube_count(s) != cubes_before) {
+        return 0
+    }
+    if (level_get(s, 4, 4) != LEVEL_TILE_WALL) {
+        return 0
+    }
+    if (level_get(s, 0, 0) != LEVEL_TILE_WALL) {
+        return 0
+    }
+    if (level_get(s, 2, 2) != LEVEL_TILE_FLOOR) {
+        return 0
+    }
+    if (scene_blob_has_spawn() == 0) {
+        return 0
+    }
+    // Milli round-trip: spawn within 0.002 of saved nav pose.
+    val dx = scene_blob_spawn_x() - nav_pos_x()
+    val dy = scene_blob_spawn_y() - nav_pos_y()
+    if (dx > 0.002 || dx < 0.0 - 0.002) {
+        return 0
+    }
+    if (dy > 0.002 || dy < 0.0 - 0.002) {
+        return 0
+    }
+    if (phys_rebuilds() <= rebuilds_before) {
+        return 0
+    }
+    if (phys_wall_count() < 1) {
+        return 0
+    }
+    // Apply spawn back through nav (game owns schema).
+    nav_set_pose(scene_blob_spawn_x(), scene_blob_spawn_y(), scene_blob_spawn_dx(), scene_blob_spawn_dy())
+    // Memory blob path: save → reset → apply_blob.
+    var mem: [4096]u8
+    val bn = scene_save_blob(s, mem[..].ptr, 4096)
+    if (bn < 1) {
+        return 0
+    }
+    level_reset_scene(s)
+    if (level_apply_blob(s, mem[..].ptr, bn) == 0) {
+        return 0
+    }
+    if (level_wall_count(s) != walls_before || scene_cube_count(s) != cubes_before) {
         return 0
     }
     return 1
@@ -603,6 +688,10 @@ fn main() {
         }
         if (smoke_physics_resolve(&scene) == 0) {
             panic("hybrid_demo physics resolve failed\n")
+        }
+        // M3/S3 after mutate so (4,4) wall is in the saved blob.
+        if (smoke_level_blob(&scene) == 0) {
+            panic("hybrid_demo level blob save/load failed\n")
         }
         // Re-pose after resolve smoke (which may leave phys_out dirty).
         nav_set_pose(1.5, 2.5, 0.0 - 1.0, 0.0)

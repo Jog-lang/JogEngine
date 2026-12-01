@@ -235,6 +235,47 @@ fn fs_open_content(rel: *byte, dest: *byte, cap: i64): i64 {
     return got as i64
 }
 
+// Read up to cap bytes from user-root/rel into dest. Returns nbytes, or -1.
+fn fs_open_user(rel: *byte, dest: *byte, cap: i64): i64 {
+    if (dest == null || cap <= 0 || rel == null) {
+        return 0 - 1
+    }
+    if (Fs.scratch == null) {
+        return 0 - 1
+    }
+    val n = fs_user_path(rel, Fs.scratch, FS_PATH_CAP)
+    if (n < 0) {
+        return 0 - 1
+    }
+    val (got, err) = io.read_into(c.fromCStr(Fs.scratch as *const c.char), dest, cap as usize)
+    if (err != null) {
+        return 0 - 1
+    }
+    return got as i64
+}
+
+// Create/replace user-root/rel with nbytes from data. Returns 1 on ok, 0 on fail.
+fn fs_write_user(rel: *byte, data: *byte, nbytes: i64): i64 {
+    if (rel == null || data == null || nbytes < 0) {
+        return 0
+    }
+    if (Fs.scratch == null) {
+        return 0
+    }
+    val n = fs_user_path(rel, Fs.scratch, FS_PATH_CAP)
+    if (n < 0) {
+        return 0
+    }
+    var payload = bytes()
+    payload.ptr = data
+    payload.len = nbytes as usize
+    val werr = io.write_all(c.fromCStr(Fs.scratch as *const c.char), payload)
+    if (werr != null) {
+        return 0
+    }
+    return 1
+}
+
 fn fs_path_exists_cstr(path: *byte): i64 {
     if (path == null || path[0] == 0) {
         return 0

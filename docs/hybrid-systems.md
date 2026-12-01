@@ -7,8 +7,8 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 | Packages | `engine.scene`, `bus`, `level`, `physics`, `nav`, `look`, `graphics`, `mapui`, plus `fs` / `platform_sdl` / `assets` |
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) |
-| Offline shell | `engine.fs` + `platform_sdl` + multi-handle `assets` registry + JPK1 pack |
-| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; M3 level blobs / M5 action map |
+| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs |
+| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; M5 action map |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
@@ -22,18 +22,20 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Offline M2 + M6:** `engine.assets` multi-handle registry (`assets_init` / `assets_load_raw` / `assets_load_ppm` / `assets_release`, gen+status SoA). Ship pack format is **JPK1** (custom uncompressed, not zip — Jog std has no zip codec): magic `JPK1` + version + sequential path/data entries. Runtime: `pack_mount_content` / `pack_open` / `pack_exists`; content reads prefer mounted pack then `fs_open_content` (`assets_read_content`). Cook: `scripts/pack-assets.py`; assemble `dist/<demo>/`: `scripts/assemble-dist.sh`. `hybrid_demo` proves loose `content/` + `content.jpk`.
 
+**Offline M3 + S3:** Level/scene blob format **JLV1** (LE): magic `JLV1` + version + `map_w`/`map_h`/`cube_n` + flags + spawn pose (milli) + tile bytes + cube SoA (`x/y/z` milli + kind). Dims must match the live `Scene` (no resize). APIs: `scene_save_blob` / `scene_load_blob` / `scene_reset` / `scene_blob_size` / spawn getters; `level_save` (user root) / `level_load_file` (content) / `level_load_user` / `level_apply_blob` / `level_reset_scene` / `level_load_user_rebuild` (marks dirty → `LevelRunner` → `phys_rebuild`). `engine.fs` adds `fs_open_user` / `fs_write_user`. Spawn schema is demo-owned (`nav_set_pose` after load). `hybrid_demo` smoke round-trips `smoke-m3.jlv` under the user root.
+
 ---
 
 ## Package roles
 
 | Package | Owns | Does not own |
 |---|---|---|
-| **fs** | Content root + user data dir resolve/open | Registry handles, save schema |
+| **fs** | Content/user roots; open/write helpers | Registry handles, save schema |
 | **assets** | Multi-handle registry + JPK1 pack mount/read + tex/mesh helpers | Demo content layout; zip/PCK |
 | **platform_sdl** | Stock `SdlPlatform` + `SdlShell` soft present / mouse lock | Bus handlers, map content, PresentBackend draw |
-| **scene** | Tile grid, cube SoA, optional `World*`, generation, hook bits | Event ring, dirty API, collision bake, camera, fb draw |
+| **scene** | Tile grid, cube SoA, optional `World*`, generation, hook bits, JLV1 blob + reset | Event ring, dirty API, collision bake, camera, fb draw |
 | **bus** | Frame ring + phase dispatch (`EventBus` / `BusRunner`) | SDL poll (stock: `platform_sdl`) |
-| **level** | Mutate/query walls, dirty + applied gen, `level_seed_room` / `level_load` | Tile storage (`scene`), bodies (`physics`), demo maps |
+| **level** | Mutate/query walls, dirty + applied gen, seed/load, JLV1 file save/load | Tile storage (`scene`), bodies (`physics`), demo maps |
 | **physics** | Tile AABB/circle resolve, wall grid bake (`PhysicsBackend`) | Player intent (nav), editor clicks (mapui) |
 | **nav** | WASD sticky keys, floor pose, dir/plane/pitch, r3d bind | Mouse look polarity (look), mouse lock (mapui) |
 | **look** | Relative mouse → yaw/pitch + clamp (`LookController`) | Movement; map-open gating (demo/mapui) |
@@ -230,7 +232,7 @@ Bus event payloads (INPUT):
 | `MapUiController` | mapui | `DefaultMapUi` | cast + free `mapui_*` |
 | Scene hooks | scene | bitset + ud | all four bits set (`ud` null) |
 
-Content replaceability: demos own grids via `level_load` / `level_seed_room` + local seed helpers (`examples/hybrid_demo/seed.jog`). Engine does not ship a hybrid sample arena.
+Content replaceability: demos own grids via `level_load` / `level_seed_room` / JLV1 blobs + local seed helpers (`examples/hybrid_demo/seed.jog`). Engine does not ship a hybrid sample arena.
 
 ### External config surfaces (set after package `*_init`)
 
