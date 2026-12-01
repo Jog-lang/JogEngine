@@ -7,7 +7,7 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 | Packages | `engine.scene`, `bus`, `level`, `physics`, `input`, `nav`, `look`, `graphics`, `mapui`, `hybrid`, `audio`, `persist`, `render2d` UI kit, plus `fs` / `platform_sdl` / `assets` |
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) via `engine.hybrid` register |
-| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry (+ debug hot-reload) + JPK1 pack + JLV1 level blobs + JPF1 prefabs + action map + audio clips + persist blobs + soft-FB UI kit + hybrid register |
+| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry (+ debug hot-reload) + JPK1 pack stack (base + L3 overlays) + JLV1 level blobs + JPF1 prefabs + action map + audio clips + persist blobs + soft-FB UI kit + hybrid register |
 | Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
@@ -21,6 +21,8 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 **Offline M1 + M4:** `engine.fs` sets a content root (`fs_set_content_root` / `fs_open_content` / `fs_content_path`) and a writable user root (`fs_ensure_user_root` / `fs_user_path`). `engine.platform_sdl` supplies stock `SdlPlatform` (SDL → bus) plus `SdlShell` (window + streaming texture upload + relative-mouse sync). `hybrid_demo` configures sizes/title and still owns map content.
 
 **Offline M2 + M6:** `engine.assets` multi-handle registry (`assets_init` / `assets_load_raw` / `assets_load_ppm` / `assets_release`, gen+status SoA). Ship pack format is **JPK1** (custom uncompressed, not zip — Jog std has no zip codec): magic `JPK1` + version + sequential path/data entries. Runtime: `pack_mount_content` / `pack_open` / `pack_exists`; content reads prefer mounted pack then `fs_open_content` (`assets_read_content`). Cook: `scripts/pack-assets.py`; assemble `dist/<demo>/`: `scripts/assemble-dist.sh`. `hybrid_demo` proves loose `content/` + `content.jpk`.
+
+**Offline L3:** Mod / DLC packs (Godot extra-PCK style). `pack_mount_*` installs the base layer (clears prior stack); `pack_overlay_content` / `pack_overlay_path` append up to `PACK_LAYER_CAP` (4) overlays. Lookups (`pack_exists` / `pack_open` / `assets_read_content`) search highest layer first so later packs override earlier paths. `pack_layer_count` / `pack_unmount` manage the stack. Demos own overlay content; `hybrid_demo` cooks `mod.jpk` from `content_l3/` and smoke-proves override + new-path load.
 
 **Offline M3 + S3:** Level/scene blob format **JLV1** (LE): magic `JLV1` + version + `map_w`/`map_h`/`cube_n` + flags + spawn pose (milli) + tile bytes + cube SoA (`x/y/z` milli + kind). Dims must match the live `Scene` (no resize). APIs: `scene_save_blob` / `scene_load_blob` / `scene_reset` / `scene_blob_size` / spawn getters; `level_save` (user root) / `level_load_file` (content) / `level_load_user` / `level_apply_blob` / `level_reset_scene` / `level_load_user_rebuild` (marks dirty → `LevelRunner` → `phys_rebuild`). `engine.fs` adds `fs_open_user` / `fs_write_user`. Spawn schema is demo-owned (`nav_set_pose` after load). `hybrid_demo` smoke round-trips `smoke-m3.jlv` under the user root.
 
@@ -38,7 +40,9 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Offline L1:** Prefab / instantiate props (**JPF1**). PackedScene-style nesting without Node trees: relative cube-prop blob (same milli + `x/y/z/kind` record as JLV1 cubes) + instantiate into a live `Scene` at an origin offset; optional `World` entities (`world_create` + `Transform3`). APIs in `engine.scene` (`prefab.jog`): `prefab_write_header` / `prefab_write_prop` / `prefab_capture` / `prefab_valid` / `prefab_instantiate` / `prefab_instantiate_world` / `prefab_destroy_last_entities` + last-instance getters. Local prop indices are stable in the blob; world entity ids are stable across destroy + re-instantiate when the same free slots remain (`world_clear` available for full reset). `hybrid_demo` owns a two-prop pair (`hybrid_prefab_pair_blob`) and smoke round-trips `smoke-l1.jpf` under the user root.
 
-**Offline L2:** Debug hot-reload for assets (Raylib-style). `engine.assets` keeps a loose-content fingerprint (`mtime` stamp) per live RAW/PPM handle; `assets_debug_hot_reload(1)` gates `assets_hot_reload_poll`, which reloads changed files in place (same handle, gen bump) and cancels in-flight async PPM via IO generation when the path matches. `assets_debug_bump_mtime` / `assets_reload` cover simulated stamp bumps and explicit reload. Content-relative mesh loads (`mesh_load_content`) track the same stamp/gen on the mesh singleton and participate in the same poll. Pack-mounted entries are immutable (stamp watches `fs` content root only). Release leaves hot-reload off. `hybrid_demo` smoke rewrites `content/smoke-l2.ppm` / `.obj`, proves file-change + bump + cancel. No L3–L4 in this slice.
+**Offline L2:** Debug hot-reload for assets (Raylib-style). `engine.assets` keeps a loose-content fingerprint (`mtime` stamp) per live RAW/PPM handle; `assets_debug_hot_reload(1)` gates `assets_hot_reload_poll`, which reloads changed files in place (same handle, gen bump) and cancels in-flight async PPM via IO generation when the path matches. `assets_debug_bump_mtime` / `assets_reload` cover simulated stamp bumps and explicit reload. Content-relative mesh loads (`mesh_load_content`) track the same stamp/gen on the mesh singleton and participate in the same poll. Pack-mounted entries are immutable (stamp watches `fs` content root only). Release leaves hot-reload off. `hybrid_demo` smoke rewrites `content/smoke-l2.ppm` / `.obj`, proves file-change + bump + cancel.
+
+**Offline L3 (mod/DLC):** See M2/M6 + L3 note above — stacked JPK1 overlays; no L4 in this slice.
 
 ---
 
@@ -47,7 +51,7 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 | Package | Owns | Does not own |
 |---|---|---|
 | **fs** | Content/user roots; open/write/exists helpers | Registry handles, save schema |
-| **assets** | Multi-handle registry + JPK1 pack mount/read + tex/mesh helpers + debug hot-reload | Demo content layout; cook tools (`scripts/cook-*`); zip/PCK; release hot-reload |
+| **assets** | Multi-handle registry + JPK1 pack stack (base + overlays) + tex/mesh helpers + debug hot-reload | Demo content layout; cook tools (`scripts/cook-*`); zip/PCK; release hot-reload |
 | **platform_sdl** | Stock `SdlPlatform` + `SdlShell` soft present / mouse lock | Bus handlers, map content, PresentBackend draw |
 | **scene** | Tile grid, cube SoA, optional `World*`, generation, hook bits, JLV1 blob + reset, JPF1 prefab instantiate | Event ring, dirty API, collision bake, camera, fb draw |
 | **bus** | Frame ring + phase dispatch (`EventBus` / `BusRunner`) | SDL poll (stock: `platform_sdl`) |
@@ -274,7 +278,7 @@ Content replaceability: demos own grids via `level_load` / `level_seed_room` / J
 ## Caller wiring checklist (`hybrid_demo`)
 
 1. `fs_init` / `fs_set_content_root` / `fs_ensure_user_root` (demo-owned roots); optional `persist_init`
-2. `assets_init` (+ optional `pack_mount_content("content.jpk")` for ship layout)
+2. `assets_init` (+ optional `pack_mount_content("content.jpk")` and `pack_overlay_content("mod.jpk")` for ship/DLC layout)
 3. `app_init` / `bus_init` / `world_init` / `scene_init`
 4. `phys_init` / `gfx_init` / `input_init` / `mapui_init` / `look_init` (+ sens / clamp / default pitch / palettes / cube half)
 5. `input_bind` for move + toggle actions; `input_set_mode(PLAY)`
