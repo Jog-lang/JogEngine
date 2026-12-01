@@ -1,60 +1,312 @@
-// engine.audio — thin mixer stub over JogSDL KEEP AudioStream (Phase 4).
-// No go/Chan from audio callbacks; main pushes PCM via PutAudioStreamData.
+// engine.audio — AudioBackend + clip table (offline Should S1).
+// Package: engine.audio — main-thread PCM mix over JogSDL KEEP AudioStream.
+//
+// No go/Chan from audio callbacks: demos call audio_pump (or AudioBackend.pump)
+// from POLL/SIM/PRESENT; stock StreamAudio pushes via PutAudioStreamData.
+// Clips are S16LE PCM handles (procedural beep or raw under content/pack).
+// MuteAudio + audio_init_silent keep hybrid smoke device-free.
+// Legacy: audio_init / audio_queue / audio_fill_beep (streaming demo).
+
+import std.bytes
 import jog_sdl.sdl.audio
+import jog_engine.engine.assets
 
-var audio_stream: *byte = null
-var audio_ready: i64 = 0
-var audio_freq: i64 = 22050
-var audio_channels: i64 = 1
-var audio_queued_bytes: i64 = 0
+val AUDIO_CLIP_CAP: i64 = 16
+val AUDIO_VOICE_CAP: i64 = 8
+val AUDIO_BUS_SFX: i64 = 0
+val AUDIO_BUS_MUSIC: i64 = 1
+val AUDIO_BUS_COUNT: i64 = 2
+val AUDIO_MIX_CAP: i64 = 4096
+val AUDIO_DEFAULT_FREQ: i64 = 22050
+val AUDIO_DEFAULT_CH: i64 = 1
+val AUDIO_VOL_UNIT: i64 = 1000
 
-fn audio_init(freq: i64, channels: i64): i64 {
-    if (audio_ready != 0) {
-        return 1
-    }
-    audio_freq = freq
-    audio_channels = channels
-    audio_stream = OpenDefaultPlaybackStream(freq as i32, channels as i32, null)
-    if (audio_stream == null) {
-        audio_ready = 0
+val AUDIO_CLIP_IDLE: i64 = 0
+val AUDIO_CLIP_READY: i64 = 1
+
+val AUDIO_KIND_STREAM: i64 = 0
+val AUDIO_KIND_MUTE: i64 = 1
+
+// Package singleton — device + clip/voice SoA + bus volumes (milli 0..1000).
+object Audio {
+    ready: i64
+    kind: i64
+    muted: i64
+    freq: i64
+    channels: i64
+    stream: *byte
+    queued_bytes: i64
+    master_milli: i64
+    bus_sfx_milli: i64
+    bus_music_milli: i64
+    // Clip SoA (i64 slots via LE poke).
+    clip_status: *byte
+    clip_nbytes: *byte
+    clip_data: *byte
+    // Voice SoA: active, clip, offset (bytes), looping, bus, gain_milli.
+    voice_active: *byte
+    voice_clip: *byte
+    voice_off: *byte
+    voice_loop: *byte
+    voice_bus: *byte
+    voice_gain: *byte
+    mix: *byte
+    play_count: i64
+    stop_count: i64
+    pump_count: i64
+    clip_live: i64
+    voice_live: i64
+}
+
+// Replaceable seam — demos cast StreamAudio or MuteAudio.
+interface struct AudioBackend {
+    fn play(clip: i64, looping: i64, bus: i64): i64
+    fn stop(voice: i64)
+    fn stop_all()
+    fn set_master(milli: i64)
+    fn set_bus(bus: i64, milli: i64)
+    fn mute(on: i64)
+    fn pump()
+}
+
+fn audio_poke64(p: *byte, i: i64, v: i64) {
+    bytes.write_u64_le(p, i * 8, v)
+}
+
+fn audio_peek64(p: *byte, i: i64): i64 {
+    return bytes.read_u64_le(p, i * 8)
+}
+
+fn audio_poke_ptr(p: *byte, i: i64, v: *byte) {
+    audio_poke64(p, i, v as i64)
+}
+
+fn audio_peek_ptr(p: *byte, i: i64): *byte {
+    return audio_peek64(p, i) as *byte
+}
+
+fn audio_clamp_milli(v: i64): i64 {
+    if (v < 0) {
         return 0
     }
-    audio_ready = 1
-    audio_queued_bytes = 0
-    return 1
+    if (v > AUDIO_VOL_UNIT) {
+        return AUDIO_VOL_UNIT
+    }
+    return v
 }
 
 fn audio_ok(): i64 {
-    return audio_ready
+    return Audio.ready
 }
 
-fn audio_shutdown() {
-    if (audio_ready != 0 && audio_stream != null) {
-        DestroyAudioStream(audio_stream)
-    }
-    // Gate on audio_ready (device pointer may stay null until open).
-    audio_ready = 0
-    audio_queued_bytes = 0
+fn audio_kind(): i64 {
+    return Audio.kind
 }
 
-// Queue raw PCM (S16LE). Returns bytes accepted or -1.
-fn audio_queue(pcm: *byte, nbytes: i64): i64 {
-    if (audio_ready == 0 || audio_stream == null || pcm == null || nbytes <= 0) {
-        return 0 - 1
-    }
-    val n = PutAudioStreamData(audio_stream, pcm, nbytes as i32)
-    if (n < 0) {
-        return 0 - 1
-    }
-    audio_queued_bytes = audio_queued_bytes + (n as i64)
-    return n as i64
+fn audio_muted(): i64 {
+    return Audio.muted
+}
+
+fn audio_freq(): i64 {
+    return Audio.freq
+}
+
+fn audio_channels(): i64 {
+    return Audio.channels
 }
 
 fn audio_queued(): i64 {
-    if (audio_ready == 0 || audio_stream == null) {
+    if (Audio.ready == 0 || Audio.stream == null) {
         return 0
     }
-    return GetAudioStreamQueued(audio_stream) as i64
+    return GetAudioStreamQueued(Audio.stream) as i64
+}
+
+fn audio_play_count(): i64 {
+    return Audio.play_count
+}
+
+fn audio_stop_count(): i64 {
+    return Audio.stop_count
+}
+
+fn audio_pump_count(): i64 {
+    return Audio.pump_count
+}
+
+fn audio_clip_live(): i64 {
+    return Audio.clip_live
+}
+
+fn audio_voice_live(): i64 {
+    return Audio.voice_live
+}
+
+fn audio_reset_stats() {
+    Audio.play_count = 0
+    Audio.stop_count = 0
+    Audio.pump_count = 0
+}
+
+fn audio_alloc_tables(): i64 {
+    if (Audio.clip_status == null) {
+        Audio.clip_status = alloc(AUDIO_CLIP_CAP * 8)
+        if (Audio.clip_status == null) {
+            return 0
+        }
+    }
+    if (Audio.clip_nbytes == null) {
+        Audio.clip_nbytes = alloc(AUDIO_CLIP_CAP * 8)
+        if (Audio.clip_nbytes == null) {
+            return 0
+        }
+    }
+    if (Audio.clip_data == null) {
+        Audio.clip_data = alloc(AUDIO_CLIP_CAP * 8)
+        if (Audio.clip_data == null) {
+            return 0
+        }
+    }
+    if (Audio.voice_active == null) {
+        Audio.voice_active = alloc(AUDIO_VOICE_CAP * 8)
+        if (Audio.voice_active == null) {
+            return 0
+        }
+    }
+    if (Audio.voice_clip == null) {
+        Audio.voice_clip = alloc(AUDIO_VOICE_CAP * 8)
+        if (Audio.voice_clip == null) {
+            return 0
+        }
+    }
+    if (Audio.voice_off == null) {
+        Audio.voice_off = alloc(AUDIO_VOICE_CAP * 8)
+        if (Audio.voice_off == null) {
+            return 0
+        }
+    }
+    if (Audio.voice_loop == null) {
+        Audio.voice_loop = alloc(AUDIO_VOICE_CAP * 8)
+        if (Audio.voice_loop == null) {
+            return 0
+        }
+    }
+    if (Audio.voice_bus == null) {
+        Audio.voice_bus = alloc(AUDIO_VOICE_CAP * 8)
+        if (Audio.voice_bus == null) {
+            return 0
+        }
+    }
+    if (Audio.voice_gain == null) {
+        Audio.voice_gain = alloc(AUDIO_VOICE_CAP * 8)
+        if (Audio.voice_gain == null) {
+            return 0
+        }
+    }
+    if (Audio.mix == null) {
+        Audio.mix = alloc(AUDIO_MIX_CAP)
+        if (Audio.mix == null) {
+            return 0
+        }
+    }
+    var i: i64 = 0
+    while (i < AUDIO_CLIP_CAP) {
+        audio_poke64(Audio.clip_status, i, AUDIO_CLIP_IDLE)
+        audio_poke64(Audio.clip_nbytes, i, 0)
+        audio_poke_ptr(Audio.clip_data, i, null)
+        i = i + 1
+    }
+    i = 0
+    while (i < AUDIO_VOICE_CAP) {
+        audio_poke64(Audio.voice_active, i, 0)
+        audio_poke64(Audio.voice_clip, i, 0 - 1)
+        audio_poke64(Audio.voice_off, i, 0)
+        audio_poke64(Audio.voice_loop, i, 0)
+        audio_poke64(Audio.voice_bus, i, AUDIO_BUS_SFX)
+        audio_poke64(Audio.voice_gain, i, AUDIO_VOL_UNIT)
+        i = i + 1
+    }
+    Audio.clip_live = 0
+    Audio.voice_live = 0
+    return 1
+}
+
+fn audio_apply_defaults(freq: i64, channels: i64) {
+    var f = freq
+    var ch = channels
+    if (f <= 0) {
+        f = AUDIO_DEFAULT_FREQ
+    }
+    if (ch <= 0) {
+        ch = AUDIO_DEFAULT_CH
+    }
+    Audio.freq = f
+    Audio.channels = ch
+    Audio.master_milli = AUDIO_VOL_UNIT
+    Audio.bus_sfx_milli = AUDIO_VOL_UNIT
+    Audio.bus_music_milli = AUDIO_VOL_UNIT
+    Audio.muted = 0
+    Audio.queued_bytes = 0
+    audio_reset_stats()
+}
+
+// Open default playback stream (S16LE). Returns 0 if device unavailable.
+fn audio_init(freq: i64, channels: i64): i64 {
+    if (Audio.ready != 0 && Audio.kind == AUDIO_KIND_STREAM && Audio.stream != null) {
+        return 1
+    }
+    if (audio_alloc_tables() == 0) {
+        return 0
+    }
+    audio_apply_defaults(freq, channels)
+    Audio.stream = OpenDefaultPlaybackStream(Audio.freq as i32, Audio.channels as i32, null)
+    if (Audio.stream == null) {
+        Audio.ready = 0
+        Audio.kind = AUDIO_KIND_STREAM
+        return 0
+    }
+    Audio.kind = AUDIO_KIND_STREAM
+    Audio.ready = 1
+    return 1
+}
+
+// Tables + mixer without opening a device (mute/tests / hybrid smoke).
+fn audio_init_silent(freq: i64, channels: i64): i64 {
+    if (audio_alloc_tables() == 0) {
+        return 0
+    }
+    audio_apply_defaults(freq, channels)
+    Audio.stream = null
+    Audio.kind = AUDIO_KIND_MUTE
+    Audio.muted = 1
+    Audio.ready = 1
+    return 1
+}
+
+fn audio_shutdown() {
+    audio_stop_all()
+    if (Audio.stream != null) {
+        DestroyAudioStream(Audio.stream)
+        Audio.stream = null
+    }
+    Audio.ready = 0
+    Audio.queued_bytes = 0
+}
+
+// Queue raw PCM (S16LE). Returns bytes accepted or -1. Legacy streaming path.
+fn audio_queue(pcm: *byte, nbytes: i64): i64 {
+    if (Audio.ready == 0 || Audio.stream == null || pcm == null || nbytes <= 0) {
+        return 0 - 1
+    }
+    if (Audio.muted != 0) {
+        return nbytes
+    }
+    val n = PutAudioStreamData(Audio.stream, pcm, nbytes as i32)
+    if (n < 0) {
+        return 0 - 1
+    }
+    Audio.queued_bytes = Audio.queued_bytes + (n as i64)
+    return n as i64
 }
 
 // Fill dest with a short square beep (S16LE mono). Returns bytes written.
@@ -62,8 +314,11 @@ fn audio_fill_beep(dest: *byte, nbytes: i64, hz: i64): i64 {
     if (dest == null || nbytes < 2) {
         return 0
     }
-    val freq = audio_freq
+    var freq = Audio.freq
     if (freq <= 0) {
+        freq = AUDIO_DEFAULT_FREQ
+    }
+    if (hz <= 0) {
         return 0
     }
     val period = freq / hz
@@ -86,4 +341,409 @@ fn audio_fill_beep(dest: *byte, nbytes: i64, hz: i64): i64 {
         }
     }
     return i
+}
+
+fn audio_clip_status(h: i64): i64 {
+    if (Audio.ready == 0 || h < 0 || h >= AUDIO_CLIP_CAP) {
+        return AUDIO_CLIP_IDLE
+    }
+    return audio_peek64(Audio.clip_status, h)
+}
+
+fn audio_clip_nbytes(h: i64): i64 {
+    if (audio_clip_status(h) != AUDIO_CLIP_READY) {
+        return 0
+    }
+    return audio_peek64(Audio.clip_nbytes, h)
+}
+
+fn audio_clip_data(h: i64): *byte {
+    if (audio_clip_status(h) != AUDIO_CLIP_READY) {
+        return null
+    }
+    return audio_peek_ptr(Audio.clip_data, h)
+}
+
+fn audio_clip_alloc_slot(): i64 {
+    var i: i64 = 0
+    while (i < AUDIO_CLIP_CAP) {
+        if (audio_peek64(Audio.clip_status, i) == AUDIO_CLIP_IDLE) {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+fn audio_clip_release(h: i64) {
+    if (Audio.ready == 0 || h < 0 || h >= AUDIO_CLIP_CAP) {
+        return
+    }
+    if (audio_peek64(Audio.clip_status, h) == AUDIO_CLIP_IDLE) {
+        return
+    }
+    // Stop voices pointing at this clip.
+    var v: i64 = 0
+    while (v < AUDIO_VOICE_CAP) {
+        if (audio_peek64(Audio.voice_active, v) != 0) {
+            if (audio_peek64(Audio.voice_clip, v) == h) {
+                audio_poke64(Audio.voice_active, v, 0)
+                if (Audio.voice_live > 0) {
+                    Audio.voice_live = Audio.voice_live - 1
+                }
+            }
+        }
+        v = v + 1
+    }
+    audio_poke64(Audio.clip_status, h, AUDIO_CLIP_IDLE)
+    audio_poke64(Audio.clip_nbytes, h, 0)
+    audio_poke_ptr(Audio.clip_data, h, null)
+    if (Audio.clip_live > 0) {
+        Audio.clip_live = Audio.clip_live - 1
+    }
+}
+
+// Procedural S16LE mono beep clip (~ms milliseconds). Returns handle or -1.
+fn audio_clip_beep(hz: i64, ms: i64): i64 {
+    if (Audio.ready == 0) {
+        return 0 - 1
+    }
+    var m = ms
+    if (m < 1) {
+        m = 50
+    }
+    if (m > 2000) {
+        m = 2000
+    }
+    val samples = (Audio.freq * m) / 1000
+    var nbytes = samples * 2
+    if (nbytes < 2) {
+        nbytes = 2
+    }
+    if (nbytes > AUDIO_MIX_CAP * 8) {
+        nbytes = AUDIO_MIX_CAP * 8
+    }
+    val slot = audio_clip_alloc_slot()
+    if (slot < 0) {
+        return 0 - 1
+    }
+    val buf = alloc(nbytes)
+    if (buf == null) {
+        return 0 - 1
+    }
+    val written = audio_fill_beep(buf, nbytes, hz)
+    if (written < 2) {
+        return 0 - 1
+    }
+    audio_poke64(Audio.clip_status, slot, AUDIO_CLIP_READY)
+    audio_poke64(Audio.clip_nbytes, slot, written)
+    audio_poke_ptr(Audio.clip_data, slot, buf)
+    Audio.clip_live = Audio.clip_live + 1
+    return slot
+}
+
+// Load raw S16LE PCM from content root / mounted JPK. Returns handle or -1.
+fn audio_clip_load_raw(rel: *byte): i64 {
+    if (Audio.ready == 0 || rel == null || rel[0] == 0) {
+        return 0 - 1
+    }
+    val slot = audio_clip_alloc_slot()
+    if (slot < 0) {
+        return 0 - 1
+    }
+    // Scratch via assets registry scratch when ready; else local alloc.
+    var scratch: *byte = null
+    var scratch_cap: i64 = 65536
+    if (assets_ok() != 0) {
+        // Reuse assets scratch through a temporary buffer owned by the clip.
+        scratch = alloc(scratch_cap)
+    } else {
+        scratch = alloc(scratch_cap)
+    }
+    if (scratch == null) {
+        return 0 - 1
+    }
+    val n = assets_read_content(rel, scratch, scratch_cap)
+    if (n < 2) {
+        return 0 - 1
+    }
+    val buf = alloc(n)
+    if (buf == null) {
+        return 0 - 1
+    }
+    var i: i64 = 0
+    while (i < n) {
+        buf[i] = scratch[i]
+        i = i + 1
+    }
+    audio_poke64(Audio.clip_status, slot, AUDIO_CLIP_READY)
+    audio_poke64(Audio.clip_nbytes, slot, n)
+    audio_poke_ptr(Audio.clip_data, slot, buf)
+    Audio.clip_live = Audio.clip_live + 1
+    return slot
+}
+
+fn audio_bus_milli(bus: i64): i64 {
+    if (bus == AUDIO_BUS_MUSIC) {
+        return Audio.bus_music_milli
+    }
+    return Audio.bus_sfx_milli
+}
+
+fn audio_set_master(milli: i64) {
+    Audio.master_milli = audio_clamp_milli(milli)
+}
+
+fn audio_set_bus(bus: i64, milli: i64) {
+    val v = audio_clamp_milli(milli)
+    if (bus == AUDIO_BUS_MUSIC) {
+        Audio.bus_music_milli = v
+    } else {
+        Audio.bus_sfx_milli = v
+    }
+}
+
+fn audio_mute(on: i64) {
+    if (on != 0) {
+        Audio.muted = 1
+    } else {
+        // Silent backend stays muted for device output.
+        if (Audio.kind == AUDIO_KIND_MUTE) {
+            Audio.muted = 1
+        } else {
+            Audio.muted = 0
+        }
+    }
+}
+
+fn audio_master(): i64 {
+    return Audio.master_milli
+}
+
+fn audio_bus_vol(bus: i64): i64 {
+    return audio_bus_milli(bus)
+}
+
+// Start a voice on clip. looping≠0 wraps; bus is AUDIO_BUS_SFX/MUSIC. Returns voice or -1.
+fn audio_play(clip: i64, looping: i64, bus: i64): i64 {
+    if (Audio.ready == 0) {
+        return 0 - 1
+    }
+    if (audio_clip_status(clip) != AUDIO_CLIP_READY) {
+        return 0 - 1
+    }
+    var b = bus
+    if (b != AUDIO_BUS_MUSIC) {
+        b = AUDIO_BUS_SFX
+    }
+    var v: i64 = 0
+    while (v < AUDIO_VOICE_CAP) {
+        if (audio_peek64(Audio.voice_active, v) == 0) {
+            audio_poke64(Audio.voice_active, v, 1)
+            audio_poke64(Audio.voice_clip, v, clip)
+            audio_poke64(Audio.voice_off, v, 0)
+            if (looping != 0) {
+                audio_poke64(Audio.voice_loop, v, 1)
+            } else {
+                audio_poke64(Audio.voice_loop, v, 0)
+            }
+            audio_poke64(Audio.voice_bus, v, b)
+            audio_poke64(Audio.voice_gain, v, AUDIO_VOL_UNIT)
+            Audio.voice_live = Audio.voice_live + 1
+            Audio.play_count = Audio.play_count + 1
+            return v
+        }
+        v = v + 1
+    }
+    return 0 - 1
+}
+
+fn audio_stop(voice: i64) {
+    if (Audio.ready == 0 || voice < 0 || voice >= AUDIO_VOICE_CAP) {
+        return
+    }
+    if (audio_peek64(Audio.voice_active, voice) == 0) {
+        return
+    }
+    audio_poke64(Audio.voice_active, voice, 0)
+    if (Audio.voice_live > 0) {
+        Audio.voice_live = Audio.voice_live - 1
+    }
+    Audio.stop_count = Audio.stop_count + 1
+}
+
+fn audio_stop_all() {
+    if (Audio.ready == 0) {
+        return
+    }
+    var v: i64 = 0
+    while (v < AUDIO_VOICE_CAP) {
+        if (audio_peek64(Audio.voice_active, v) != 0) {
+            audio_poke64(Audio.voice_active, v, 0)
+            Audio.stop_count = Audio.stop_count + 1
+        }
+        v = v + 1
+    }
+    Audio.voice_live = 0
+}
+
+fn audio_read_s16(pcm: *byte, off: i64): i64 {
+    val lo = pcm[off] as i64
+    val hi = pcm[off + 1] as i64
+    var s = lo | (hi << 8)
+    if ((s & 32768) != 0) {
+        s = s - 65536
+    }
+    return s
+}
+
+fn audio_write_s16(dest: *byte, off: i64, sample: i64) {
+    var s = sample
+    if (s > 32767) {
+        s = 32767
+    }
+    if (s < 0 - 32768) {
+        s = 0 - 32768
+    }
+    dest[off] = s & 255
+    dest[off + 1] = (s >> 8) & 255
+}
+
+// Mix active voices into mix buffer; queue to stream when device open and unmuted.
+fn audio_pump() {
+    if (Audio.ready == 0 || Audio.mix == null) {
+        return
+    }
+    Audio.pump_count = Audio.pump_count + 1
+    val nbytes = AUDIO_MIX_CAP
+    // Clear mix buffer.
+    var z: i64 = 0
+    while (z < nbytes) {
+        Audio.mix[z] = 0
+        z = z + 1
+    }
+    // Accumulators as parallel i64 pairs would need heap; mix sample-by-sample into mix.
+    var off: i64 = 0
+    while (off + 1 < nbytes) {
+        var acc: i64 = 0
+        var v: i64 = 0
+        while (v < AUDIO_VOICE_CAP) {
+            if (audio_peek64(Audio.voice_active, v) != 0) {
+                val clip = audio_peek64(Audio.voice_clip, v)
+                val data = audio_clip_data(clip)
+                val cn = audio_clip_nbytes(clip)
+                var co = audio_peek64(Audio.voice_off, v)
+                if (data != null && cn >= 2 && co + 1 < cn) {
+                    val sample = audio_read_s16(data, co)
+                    val bus = audio_peek64(Audio.voice_bus, v)
+                    val gain = audio_peek64(Audio.voice_gain, v)
+                    val bus_m = audio_bus_milli(bus)
+                    // sample * master * bus * gain / 1000^3
+                    val scaled = (((sample * Audio.master_milli) / AUDIO_VOL_UNIT) * bus_m) / AUDIO_VOL_UNIT
+                    val gained = (scaled * gain) / AUDIO_VOL_UNIT
+                    acc = acc + gained
+                    co = co + 2
+                    if (co + 1 >= cn) {
+                        if (audio_peek64(Audio.voice_loop, v) != 0) {
+                            co = 0
+                        } else {
+                            audio_poke64(Audio.voice_active, v, 0)
+                            if (Audio.voice_live > 0) {
+                                Audio.voice_live = Audio.voice_live - 1
+                            }
+                        }
+                    }
+                    audio_poke64(Audio.voice_off, v, co)
+                } else {
+                    audio_poke64(Audio.voice_active, v, 0)
+                    if (Audio.voice_live > 0) {
+                        Audio.voice_live = Audio.voice_live - 1
+                    }
+                }
+            }
+            v = v + 1
+        }
+        audio_write_s16(Audio.mix, off, acc)
+        off = off + 2
+    }
+    if (Audio.muted == 0 && Audio.stream != null) {
+        val q = PutAudioStreamData(Audio.stream, Audio.mix, nbytes as i32)
+        if (q > 0) {
+            Audio.queued_bytes = Audio.queued_bytes + (q as i64)
+        }
+    }
+}
+
+// Stock device-backed backend.
+struct StreamAudio {
+    tag: i64
+}
+
+fn *StreamAudio.play(clip: i64, looping: i64, bus: i64): i64 {
+    return audio_play(clip, looping, bus)
+}
+
+fn *StreamAudio.stop(voice: i64) {
+    audio_stop(voice)
+}
+
+fn *StreamAudio.stop_all() {
+    audio_stop_all()
+}
+
+fn *StreamAudio.set_master(milli: i64) {
+    audio_set_master(milli)
+}
+
+fn *StreamAudio.set_bus(bus: i64, milli: i64) {
+    audio_set_bus(bus, milli)
+}
+
+fn *StreamAudio.mute(on: i64) {
+    audio_mute(on)
+}
+
+fn *StreamAudio.pump() {
+    audio_pump()
+}
+
+fn audio_default(): StreamAudio {
+    return StreamAudio(tag: 0)
+}
+
+// Silent / test backend — same mixer state, no device queue.
+struct MuteAudio {
+    tag: i64
+}
+
+fn *MuteAudio.play(clip: i64, looping: i64, bus: i64): i64 {
+    return audio_play(clip, looping, bus)
+}
+
+fn *MuteAudio.stop(voice: i64) {
+    audio_stop(voice)
+}
+
+fn *MuteAudio.stop_all() {
+    audio_stop_all()
+}
+
+fn *MuteAudio.set_master(milli: i64) {
+    audio_set_master(milli)
+}
+
+fn *MuteAudio.set_bus(bus: i64, milli: i64) {
+    audio_set_bus(bus, milli)
+}
+
+fn *MuteAudio.mute(on: i64) {
+    audio_mute(on)
+}
+
+fn *MuteAudio.pump() {
+    audio_pump()
+}
+
+fn audio_mute_backend(): MuteAudio {
+    return MuteAudio(tag: 0)
 }

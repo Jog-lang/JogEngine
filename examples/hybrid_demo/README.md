@@ -24,4 +24,4 @@ JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 # (cd ../.. && ./scripts/assemble-dist.sh hybrid_demo)
 ```
 
-Expect `hybrid_demo smoke ok`. Smoke covers fs roots, multi-handle registry + JPK pack, JLV1 level blob save/reset/load + phys rebuild, action-map WASD + M toggle, look clamp, map click-edit, DDA. CPU PresentBackend DDA walls + soft cubes; relative mouse look while play mode; M opens map; left-click tiles to create/destroy walls.
+Expect `hybrid_demo smoke ok`. Smoke covers fs roots, multi-handle registry + JPK pack, JLV1 level blob save/reset/load + phys rebuild, action-map WASD + M toggle, silent `AudioBackend` + beep clip, look clamp, map click-edit, DDA. CPU PresentBackend DDA walls + soft cubes; relative mouse look while play mode; M opens map; left-click tiles to create/destroy walls.
