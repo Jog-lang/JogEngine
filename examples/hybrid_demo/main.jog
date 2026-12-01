@@ -1,7 +1,8 @@
 // Hybrid demo: scene + bus + level + physics + WASD + mouse look + PresentBackend + M map (JOG-252…261).
 // Proof shell for the hybrid 2D/3D stack (not Dust2). Wires replaceable seams with stock impls.
-// Offline M1–M6/S3 + M5 + S1: fs roots, SDL shell, assets/JPK, JLV1 blobs, action map, audio clips.
-// Demo still owns map/prop content + key binds (JOG-268) via seed.jog / content/ / content.jpk.
+// Offline M1–M6/S3 + M5 + S1 + S2: fs roots, SDL shell, assets/JPK, JLV1 blobs, action map,
+// audio clips, persist settings/save blobs under user dir.
+// Demo still owns map/prop content + key binds + save schema (JOG-268) via seed.jog / content/.
 //
 // Frame (via engine.app PhaseQueue):
 //   POLL  — SdlPlatform → bus_push_*; INPUT (KEY→input+nav/mapui poll, MOVE→look, MOUSE→click)
@@ -31,6 +32,7 @@ import jog_engine.engine.jobs
 import jog_engine.engine.msg
 import jog_engine.engine.assets
 import jog_engine.engine.audio
+import jog_engine.engine.persist
 import jog_engine.engine.render3d
 
 val WIN_W: i32 = 640
@@ -204,6 +206,71 @@ fn smoke_level_blob(s: *Scene): i64 {
         return 0
     }
     if (level_wall_count(s) != walls_before || scene_cube_count(s) != cubes_before) {
+        return 0
+    }
+    return 1
+}
+
+// Prove S2 persist: demo-owned settings blob round-trip under user root.
+// Schema is local (magic SET1 + LE u32 fields) — engine only caps + routes.
+fn smoke_persist(): i64 {
+    if (persist_init() == 0) {
+        return 0
+    }
+    if (persist_ok() == 0) {
+        return 0
+    }
+    persist_reset_stats()
+    // Demo settings blob: "SET1" + master_milli + mute + pad (16 bytes).
+    var blob: [16]u8
+    blob[0] = 83
+    blob[1] = 69
+    blob[2] = 84
+    blob[3] = 49
+    // master_milli = 750 little-endian
+    blob[4] = 238
+    blob[5] = 2
+    blob[6] = 0
+    blob[7] = 0
+    // mute = 1
+    blob[8] = 1
+    blob[9] = 0
+    blob[10] = 0
+    blob[11] = 0
+    blob[12] = 0
+    blob[13] = 0
+    blob[14] = 0
+    blob[15] = 0
+    if (persist_write(c"smoke-s2-settings.bin" as *byte, blob[..].ptr, 16) == 0) {
+        return 0
+    }
+    if (persist_write_count() < 1 || persist_last_write() != 16) {
+        return 0
+    }
+    if (persist_exists(c"smoke-s2-settings.bin" as *byte) == 0) {
+        return 0
+    }
+    // Oversize reject (cap gate).
+    if (persist_write(c"smoke-s2-too-big.bin" as *byte, blob[..].ptr, persist_cap() + 1) != 0) {
+        return 0
+    }
+    var got: [32]u8
+    val n = persist_read(c"smoke-s2-settings.bin" as *byte, got[..].ptr, 32)
+    if (n != 16) {
+        return 0
+    }
+    if (persist_read_count() < 1 || persist_last_read() != 16) {
+        return 0
+    }
+    var i: i64 = 0
+    while (i < 16) {
+        if (got[i] != blob[i]) {
+            return 0
+        }
+        i = i + 1
+    }
+    // Missing path → -1.
+    if (persist_read(c"smoke-s2-missing.bin" as *byte, got[..].ptr, 32) >= 0) {
         return 0
     }
     return 1
@@ -783,6 +850,9 @@ fn main() {
         }
         if (smoke_audio() == 0) {
             panic("hybrid_demo audio backend/clips failed\n")
+        }
+        if (smoke_persist() == 0) {
+            panic("hybrid_demo persist settings blob failed\n")
         }
         if (smoke_level_mutate(&scene) == 0) {
             panic("hybrid_demo level mutate failed\n")

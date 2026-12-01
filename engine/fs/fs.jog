@@ -301,6 +301,18 @@ fn fs_content_exists(rel: *byte): i64 {
     return fs_path_exists_cstr(Fs.scratch)
 }
 
+// True when user-root/rel exists and is reachable.
+fn fs_user_exists(rel: *byte): i64 {
+    if (Fs.scratch == null || rel == null) {
+        return 0
+    }
+    val n = fs_user_path(rel, Fs.scratch, FS_PATH_CAP)
+    if (n < 0) {
+        return 0
+    }
+    return fs_path_exists_cstr(Fs.scratch)
+}
+
 // Create one directory (succeeds if it already exists).
 fn fs_mkdir_one(path: *byte): i64 {
     if (path == null || path[0] == 0) {

@@ -4,11 +4,11 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 
 | | |
 |---|---|
-| Packages | `engine.scene`, `bus`, `level`, `physics`, `input`, `nav`, `look`, `graphics`, `mapui`, `audio`, plus `fs` / `platform_sdl` / `assets` |
+| Packages | `engine.scene`, `bus`, `level`, `physics`, `input`, `nav`, `look`, `graphics`, `mapui`, `audio`, `persist`, plus `fs` / `platform_sdl` / `assets` |
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) |
-| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs + action map + audio clips |
-| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad; save/settings (S2) |
+| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs + action map + audio clips + persist blobs |
+| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad; UI kit (S4) |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
@@ -28,13 +28,15 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Offline S1:** `engine.audio` clip table + `AudioBackend` seam. Clips are S16LE PCM handles (`audio_clip_beep` / `audio_clip_load_raw` via content/pack). Voices: `audio_play` / `audio_stop` / `audio_stop_all` (one-shot or loop, `AUDIO_BUS_SFX` / `AUDIO_BUS_MUSIC`, milli volumes). Main-thread only: `audio_pump` mixes → `PutAudioStreamData` (no callback `go`). Stock `StreamAudio` (`audio_init`) vs silent `MuteAudio` (`audio_init_silent`) for mute/tests. `hybrid_demo` smoke uses silent backend + beep clip (device-free).
 
+**Offline S2:** `engine.persist` capped save/settings blobs under the user root (`persist_write` / `persist_read` / `persist_exists`, `PERSIST_BLOB_CAP`). Routes through `engine.fs` (`fs_write_user` / `fs_open_user` / `fs_user_exists`); game owns schema (binary fine — no JSON required). Level/scene blobs stay in `engine.level` / `engine.scene`. `hybrid_demo` smoke round-trips a local `SET1` settings blob.
+
 ---
 
 ## Package roles
 
 | Package | Owns | Does not own |
 |---|---|---|
-| **fs** | Content/user roots; open/write helpers | Registry handles, save schema |
+| **fs** | Content/user roots; open/write/exists helpers | Registry handles, save schema |
 | **assets** | Multi-handle registry + JPK1 pack mount/read + tex/mesh helpers | Demo content layout; zip/PCK |
 | **platform_sdl** | Stock `SdlPlatform` + `SdlShell` soft present / mouse lock | Bus handlers, map content, PresentBackend draw |
 | **scene** | Tile grid, cube SoA, optional `World*`, generation, hook bits, JLV1 blob + reset | Event ring, dirty API, collision bake, camera, fb draw |
@@ -47,6 +49,7 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 | **graphics** | Soft ARGB fb, DDA 3D / full-frame 2D (`PresentBackend`) | Corner map overlay (mapui), SDL upload (`platform_sdl`) |
 | **mapui** | Overlay, mouse-lock policy, click create/destroy; toggle via action | Full-frame 2D view (`gfx` `GFX_VIEW_2D`); key binds (demo/`input`) |
 | **audio** | Clip table, voices, bus volumes, `AudioBackend` pump | WAV decode helpers; callback mix; game music logic |
+| **persist** | Capped blob write/read/exists under user root | Save schema; JSON codec; level/scene blobs |
 
 **Scene hooks** (`SCENE_HOOK_EVENTS|PHYSICS|LEVEL|GRAPHICS`) are bit + optional `ud`. Hook gates inside `scene` are no-ops so packages avoid import cycles; the demo calls the sibling package when the bit is set.
 
@@ -258,7 +261,7 @@ Content replaceability: demos own grids via `level_load` / `level_seed_room` / J
 
 ## Caller wiring checklist (`hybrid_demo`)
 
-1. `fs_init` / `fs_set_content_root` / `fs_ensure_user_root` (demo-owned roots)
+1. `fs_init` / `fs_set_content_root` / `fs_ensure_user_root` (demo-owned roots); optional `persist_init`
 2. `assets_init` (+ optional `pack_mount_content("content.jpk")` for ship layout)
 3. `app_init` / `bus_init` / `world_init` / `scene_init`
 4. `phys_init` / `gfx_init` / `input_init` / `mapui_init` / `look_init` (+ sens / clamp / default pitch / palettes / cube half)

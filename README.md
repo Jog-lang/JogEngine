@@ -15,7 +15,7 @@ JogEngine/
   jog.mod                 # export math/time/core/world/app/fs/platform_sdl/scene/bus/…/look/graphics/mapui/…
   docs/hybrid-systems.md  # hybrid 2D/3D systems map (scene…mapui + hybrid_demo)
   engine/math/ time/ core/ world/ app/ fs/ platform_sdl/ scene/ bus/ level/ physics/ nav/ look/
-  engine/graphics/ mapui/ jobs/ assets/ msg/ collision/ render2d/ render3d/ audio/
+  engine/graphics/ mapui/ jobs/ assets/ msg/ collision/ render2d/ render3d/ audio/ persist/
   deps/jog_sdl-*.jogz     # packed JogSDL (gitignored; scripts/pack-deps.sh)
   examples/core_loop/     # Clock/System/PhaseQueue/World/App smoke
   examples/hybrid_demo/   # tile/cube hybrid shell (not Dust2); content/ + content.jpk
