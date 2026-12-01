@@ -1,0 +1,304 @@
+// Soft-FB immediate UI kit (offline Should S4).
+// Package: engine.render2d — panel / glyph-strip text / button hit-test.
+//
+// Built-in 5×7 ASCII glyph strip (space, punctuation, 0–9, A–Z; lowercase → upper).
+// Demos own labels/content; helpers stay generic and exportable. No Node UI.
+
+import std.bytes
+
+val R2D_UI_GLYPH_W: i64 = 5
+val R2D_UI_GLYPH_H: i64 = 7
+val R2D_UI_GLYPH_GAP: i64 = 1
+
+// Packed 5×7 bitmaps: 7 rows × 5 bits (bit0 = leftmost). Indexed by ASCII code.
+var r2d_ui_font: *byte = null
+var r2d_ui_font_ready: i64 = 0
+var r2d_ui_draw_count: i64 = 0
+var r2d_ui_hit_count: i64 = 0
+var r2d_ui_click_count: i64 = 0
+
+fn r2d_ui_draw_count_get(): i64 {
+    return r2d_ui_draw_count
+}
+
+fn r2d_ui_hit_count_get(): i64 {
+    return r2d_ui_hit_count
+}
+
+fn r2d_ui_click_count_get(): i64 {
+    return r2d_ui_click_count
+}
+
+fn r2d_ui_reset_stats() {
+    r2d_ui_draw_count = 0
+    r2d_ui_hit_count = 0
+    r2d_ui_click_count = 0
+}
+
+fn r2d_ui_font_set(code: i64, bits: i64) {
+    if (code < 0 || code >= 128) {
+        return
+    }
+    bytes.write_u64_le(r2d_ui_font, code * 8, bits)
+}
+
+fn r2d_ui_ensure_font() {
+    if (r2d_ui_font_ready != 0) {
+        return
+    }
+    r2d_ui_font = alloc(128 * 8)
+    var i: i64 = 0
+    while (i < 128) {
+        r2d_ui_font_set(i, 0)
+        i = i + 1
+    }
+    // space / punctuation
+    r2d_ui_font_set(32, 0)
+    r2d_ui_font_set(33, 134353028)
+    r2d_ui_font_set(40, 136382532)
+    r2d_ui_font_set(41, 142876932)
+    r2d_ui_font_set(45, 1015808)
+    r2d_ui_font_set(46, 134217728)
+    r2d_ui_font_set(47, 1118480)
+    r2d_ui_font_set(58, 134217856)
+    r2d_ui_font_set(63, 134627886)
+    // digits
+    r2d_ui_font_set(48, 15623448110)
+    r2d_ui_font_set(49, 15170932932)
+    r2d_ui_font_set(50, 33322058286)
+    r2d_ui_font_set(51, 15619998254)
+    r2d_ui_font_set(52, 8891181448)
+    r2d_ui_font_set(53, 15620127807)
+    r2d_ui_font_set(54, 15621129262)
+    r2d_ui_font_set(55, 1143087647)
+    r2d_ui_font_set(56, 15621113390)
+    r2d_ui_font_set(57, 15587034670)
+    // A–Z
+    r2d_ui_font_set(65, 18842895918)
+    r2d_ui_font_set(66, 16694887983)
+    r2d_ui_font_set(67, 15603893806)
+    r2d_ui_font_set(68, 16694953519)
+    r2d_ui_font_set(69, 33321092159)
+    r2d_ui_font_set(70, 1108837439)
+    r2d_ui_font_set(71, 15621588526)
+    r2d_ui_font_set(72, 18842895921)
+    r2d_ui_font_set(73, 15170932878)
+    r2d_ui_font_set(74, 6753100060)
+    r2d_ui_font_set(75, 18560947505)
+    r2d_ui_font_set(76, 33320633377)
+    r2d_ui_font_set(77, 18842441585)
+    r2d_ui_font_set(78, 18842703473)
+    r2d_ui_font_set(79, 15621211694)
+    r2d_ui_font_set(80, 1108854319)
+    r2d_ui_font_set(81, 23946905134)
+    r2d_ui_font_set(82, 18561353263)
+    r2d_ui_font_set(83, 15620048430)
+    r2d_ui_font_set(84, 4433514655)
+    r2d_ui_font_set(85, 15621211697)
+    r2d_ui_font_set(86, 4648912433)
+    r2d_ui_font_set(87, 19182306865)
+    r2d_ui_font_set(88, 18834663985)
+    r2d_ui_font_set(89, 4433521201)
+    r2d_ui_font_set(90, 33321853471)
+    // Mirror lowercase → uppercase patterns.
+    i = 97
+    while (i <= 122) {
+        r2d_ui_font_set(i, bytes.read_u64_le(r2d_ui_font, (i - 32) * 8))
+        i = i + 1
+    }
+    r2d_ui_font_ready = 1
+}
+
+fn r2d_ui_put_px(x: i64, y: i64, argb: i64) {
+    if (r2d_fb == null || x < 0 || y < 0 || x >= r2d_fb_w || y >= r2d_fb_h) {
+        return
+    }
+    bytes.write_u32_le(r2d_fb, (y * r2d_fb_w + x) * 4, argb)
+}
+
+fn r2d_ui_get_px(x: i64, y: i64): i64 {
+    if (r2d_fb == null || x < 0 || y < 0 || x >= r2d_fb_w || y >= r2d_fb_h) {
+        return 0
+    }
+    return bytes.read_u32_le(r2d_fb, (y * r2d_fb_w + x) * 4)
+}
+
+// Solid fill panel (same as r2d_ui_panel; kept here for the UI kit surface).
+fn r2d_ui_panel_fill(x: i64, y: i64, w: i64, h: i64, argb: i64) {
+    r2d_fb_fill_rect(x, y, w, h, argb)
+    r2d_ui_draw_count = r2d_ui_draw_count + 1
+}
+
+// Fill + border (border drawn inward). bw < 1 → 1.
+fn r2d_ui_panel_border(x: i64, y: i64, w: i64, h: i64, fill: i64, border: i64, bw: i64) {
+    var b = bw
+    if (b < 1) {
+        b = 1
+    }
+    if (w < 1 || h < 1) {
+        return
+    }
+    r2d_fb_fill_rect(x, y, w, h, border)
+    if (w > b * 2 && h > b * 2) {
+        r2d_fb_fill_rect(x + b, y + b, w - b * 2, h - b * 2, fill)
+    }
+    r2d_ui_draw_count = r2d_ui_draw_count + 1
+}
+
+fn r2d_ui_glyph_bits(ch: i64): i64 {
+    r2d_ui_ensure_font()
+    var c = ch
+    if (c < 0) {
+        c = 0
+    }
+    if (c >= 128) {
+        c = 63
+    }
+    return bytes.read_u64_le(r2d_ui_font, c * 8)
+}
+
+// Draw one glyph; returns advance in pixels (glyph width + gap) × scale.
+fn r2d_ui_glyph(ch: i64, x: i64, y: i64, scale: i64, argb: i64): i64 {
+    var s = scale
+    if (s < 1) {
+        s = 1
+    }
+    val bits = r2d_ui_glyph_bits(ch)
+    var row: i64 = 0
+    while (row < R2D_UI_GLYPH_H) {
+        val row_bits = (bits >> (row * 5)) & 31
+        var col: i64 = 0
+        while (col < R2D_UI_GLYPH_W) {
+            if (((row_bits >> col) & 1) != 0) {
+                var sy: i64 = 0
+                while (sy < s) {
+                    var sx: i64 = 0
+                    while (sx < s) {
+                        r2d_ui_put_px(x + col * s + sx, y + row * s + sy, argb)
+                        sx = sx + 1
+                    }
+                    sy = sy + 1
+                }
+            }
+            col = col + 1
+        }
+        row = row + 1
+    }
+    return (R2D_UI_GLYPH_W + R2D_UI_GLYPH_GAP) * s
+}
+
+// NUL-terminated C string (`*byte`). Returns glyphs drawn.
+fn r2d_ui_text(x: i64, y: i64, scale: i64, argb: i64, s: *byte): i64 {
+    if (s == null) {
+        return 0
+    }
+    var sxy = scale
+    if (sxy < 1) {
+        sxy = 1
+    }
+    var cx = x
+    var n: i64 = 0
+    var i: i64 = 0
+    while (1) {
+        val ch = s[i] & 255
+        if (ch == 0) {
+            break
+        }
+        cx = cx + r2d_ui_glyph(ch, cx, y, sxy, argb)
+        n = n + 1
+        i = i + 1
+        if (i > 512) {
+            break
+        }
+    }
+    if (n > 0) {
+        r2d_ui_draw_count = r2d_ui_draw_count + 1
+    }
+    return n
+}
+
+fn r2d_ui_text_width(s: *byte, scale: i64): i64 {
+    if (s == null) {
+        return 0
+    }
+    var sxy = scale
+    if (sxy < 1) {
+        sxy = 1
+    }
+    var n: i64 = 0
+    var i: i64 = 0
+    while (1) {
+        val ch = s[i] & 255
+        if (ch == 0) {
+            break
+        }
+        n = n + 1
+        i = i + 1
+        if (i > 512) {
+            break
+        }
+    }
+    if (n == 0) {
+        return 0
+    }
+    return n * (R2D_UI_GLYPH_W + R2D_UI_GLYPH_GAP) * sxy - R2D_UI_GLYPH_GAP * sxy
+}
+
+// Axis-aligned hit test (inclusive left/top, exclusive right/bottom).
+fn r2d_ui_hit(x: i64, y: i64, w: i64, h: i64, px: i64, py: i64): i64 {
+    r2d_ui_hit_count = r2d_ui_hit_count + 1
+    return r2d_ui_hit_raw(x, y, w, h, px, py)
+}
+
+fn r2d_ui_hit_raw(x: i64, y: i64, w: i64, h: i64, px: i64, py: i64): i64 {
+    if (w < 1 || h < 1) {
+        return 0
+    }
+    if (px < x || py < y) {
+        return 0
+    }
+    if (px >= x + w || py >= y + h) {
+        return 0
+    }
+    return 1
+}
+
+// Draw bordered button; hot fill when pointer is inside.
+fn r2d_ui_button_draw(x: i64, y: i64, w: i64, h: i64, fill: i64, border: i64, hot_fill: i64, mx: i64, my: i64) {
+    var f = fill
+    if (r2d_ui_hit_raw(x, y, w, h, mx, my) != 0) {
+        f = hot_fill
+    }
+    r2d_ui_panel_border(x, y, w, h, f, border, 1)
+}
+
+// Immediate-mode button: draw + return 1 when mouse_down and pointer hits.
+fn r2d_ui_button(x: i64, y: i64, w: i64, h: i64, mx: i64, my: i64, mouse_down: i64, fill: i64, border: i64, hot_fill: i64): i64 {
+    r2d_ui_button_draw(x, y, w, h, fill, border, hot_fill, mx, my)
+    if (mouse_down != 0 && r2d_ui_hit(x, y, w, h, mx, my) != 0) {
+        r2d_ui_click_count = r2d_ui_click_count + 1
+        return 1
+    }
+    return 0
+}
+
+// Button with centered glyph-strip label (NUL-terminated).
+fn r2d_ui_button_label(x: i64, y: i64, w: i64, h: i64, mx: i64, my: i64, mouse_down: i64, fill: i64, border: i64, hot_fill: i64, text_argb: i64, label: *byte, scale: i64): i64 {
+    val clicked = r2d_ui_button(x, y, w, h, mx, my, mouse_down, fill, border, hot_fill)
+    var sxy = scale
+    if (sxy < 1) {
+        sxy = 1
+    }
+    val tw = r2d_ui_text_width(label, sxy)
+    val th = R2D_UI_GLYPH_H * sxy
+    var tx = x + (w - tw) / 2
+    var ty = y + (h - th) / 2
+    if (tx < x + 1) {
+        tx = x + 1
+    }
+    if (ty < y + 1) {
+        ty = y + 1
+    }
+    r2d_ui_text(tx, ty, sxy, text_argb, label)
+    return clicked
+}

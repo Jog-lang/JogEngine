@@ -4,11 +4,11 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 
 | | |
 |---|---|
-| Packages | `engine.scene`, `bus`, `level`, `physics`, `input`, `nav`, `look`, `graphics`, `mapui`, `audio`, `persist`, plus `fs` / `platform_sdl` / `assets` |
+| Packages | `engine.scene`, `bus`, `level`, `physics`, `input`, `nav`, `look`, `graphics`, `mapui`, `audio`, `persist`, `render2d` UI kit, plus `fs` / `platform_sdl` / `assets` |
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) |
-| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs + action map + audio clips + persist blobs |
-| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad; UI kit (S4) |
+| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs + action map + audio clips + persist blobs + soft-FB UI kit |
+| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad; S5 register bundles; S6 cook |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
@@ -30,6 +30,8 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Offline S2:** `engine.persist` capped save/settings blobs under the user root (`persist_write` / `persist_read` / `persist_exists`, `PERSIST_BLOB_CAP`). Routes through `engine.fs` (`fs_write_user` / `fs_open_user` / `fs_user_exists`); game owns schema (binary fine — no JSON required). Level/scene blobs stay in `engine.level` / `engine.scene`. `hybrid_demo` smoke round-trips a local `SET1` settings blob.
 
+**Offline S4:** Soft-FB immediate UI kit on `engine.render2d` (`ui.jog`): bordered panel (`r2d_ui_panel_border`), built-in 5×7 glyph-strip text (`r2d_ui_text` / `r2d_ui_glyph`), and button hit-test helpers (`r2d_ui_hit` / `r2d_ui_button` / `r2d_ui_button_label`). Bind the soft fb with `r2d_bind_fb` first. Demos own labels; no Node UI. `hybrid_demo` smoke draws a panel + `UI` label + clickable `OK` button with synthetic pointer coords.
+
 ---
 
 ## Package roles
@@ -50,6 +52,7 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 | **mapui** | Overlay, mouse-lock policy, click create/destroy; toggle via action | Full-frame 2D view (`gfx` `GFX_VIEW_2D`); key binds (demo/`input`) |
 | **audio** | Clip table, voices, bus volumes, `AudioBackend` pump | WAV decode helpers; callback mix; game music logic |
 | **persist** | Capped blob write/read/exists under user root | Save schema; JSON codec; level/scene blobs |
+| **render2d** | Atlas/sprites + soft-FB UI kit (panel/text/button) | Game menus/layout; Node tree; SDL widgets |
 
 **Scene hooks** (`SCENE_HOOK_EVENTS|PHYSICS|LEVEL|GRAPHICS`) are bit + optional `ud`. Hook gates inside `scene` are no-ops so packages avoid import cycles; the demo calls the sibling package when the bit is set.
 

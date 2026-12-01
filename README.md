@@ -15,7 +15,7 @@ JogEngine/
   jog.mod                 # export math/time/core/world/app/fs/platform_sdl/scene/bus/…/look/graphics/mapui/…
   docs/hybrid-systems.md  # hybrid 2D/3D systems map (scene…mapui + hybrid_demo)
   engine/math/ time/ core/ world/ app/ fs/ platform_sdl/ scene/ bus/ level/ physics/ nav/ look/
-  engine/graphics/ mapui/ jobs/ assets/ msg/ collision/ render2d/ render3d/ audio/ persist/
+  engine/graphics/ mapui/ jobs/ assets/ msg/ collision/ render2d/ (UI kit) render3d/ audio/ persist/
   deps/jog_sdl-*.jogz     # packed JogSDL (gitignored; scripts/pack-deps.sh)
   examples/core_loop/     # Clock/System/PhaseQueue/World/App smoke
   examples/hybrid_demo/   # tile/cube hybrid shell (not Dust2); content/ + content.jpk
@@ -99,7 +99,7 @@ cd examples/hybrid_demo
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 ```
 
-Tile/cube level host via scene + bus + level + physics + action-map WASD nav + mouse look + PresentBackend (CPU DDA 3D / top-down 2D, Vulkan-shaped stub) + M map click-edit. Offline: `engine.fs` roots, multi-handle `engine.assets` registry, JPK1 pack (`content.jpk`; cook with `scripts/pack-assets.py`, ship folder via `scripts/assemble-dist.sh`), `engine.input` action map, `engine.audio` clip table / `AudioBackend`. Not Dust2. See [`docs/hybrid-systems.md`](docs/hybrid-systems.md).
+Tile/cube level host via scene + bus + level + physics + action-map WASD nav + mouse look + PresentBackend (CPU DDA 3D / top-down 2D, Vulkan-shaped stub) + M map click-edit. Offline: `engine.fs` roots, multi-handle `engine.assets` registry, JPK1 pack (`content.jpk`; cook with `scripts/pack-assets.py`, ship folder via `scripts/assemble-dist.sh`), `engine.input` action map, `engine.audio` clip table / `AudioBackend`, `engine.persist` blobs, `engine.render2d` soft-FB UI kit. Not Dust2. See [`docs/hybrid-systems.md`](docs/hybrid-systems.md).
 
 
 ## Library check

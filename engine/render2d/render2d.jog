@@ -202,6 +202,7 @@ fn r2d_sprite_flush() {
     }
 }
 
+// Solid fill panel (S4 UI kit also offers r2d_ui_panel_border / text / button).
 fn r2d_ui_panel(x: i64, y: i64, w: i64, h: i64, argb: i64) {
     r2d_fb_fill_rect(x, y, w, h, argb)
 }
