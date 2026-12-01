@@ -1,4 +1,4 @@
-// engine.assets — offline Must M6 ship pack (custom JPK1, not zip).
+// engine.assets — offline Must M6 ship pack + Later L3 mod/DLC overlays (JPK1).
 // Same package as assets.jog / texture.jog / mesh.jog.
 //
 // Format (little-endian, uncompressed — Raylib rres / Godot PCK spirit without
@@ -12,8 +12,9 @@
 //     u32 data_len
 //     data bytes
 //
-// Runtime mounts one pack into memory and indexes path → (off, len).
-// Content loads prefer the mounted pack when present, else engine.fs content root.
+// Runtime mounts a stack of packs into memory (base + optional overlays).
+// Later layers override earlier paths (Godot extra-PCK style). Content loads
+// prefer the stacked packs (highest layer wins), else engine.fs content root.
 // Cook: scripts/pack-assets.py; assemble: scripts/assemble-dist.sh.
 
 import std.bytes
@@ -30,13 +31,18 @@ val PACK_ENTRY_CAP: i64 = 256
 val PACK_PATH_CAP: i64 = 256
 // Keep well under jogrt's ~4 MiB bump (mesh/OBJ loads share the same arena).
 val PACK_FILE_CAP: i64 = 262144
+// Base + a few DLC/mod overlays (Godot extra PCK analogue).
+val PACK_LAYER_CAP: i64 = 4
 
 object Pack {
-    ready: i64
-    blob: *byte
-    blob_n: i64
-    count: i64
-    // SoA index: path start/len + data start/len inside blob (i64 LE slots).
+    // Number of mounted layers (0 = empty).
+    layer_n: i64
+    // Per-layer blob ptr / size / entry count (i64 LE slots, index = layer).
+    blob_ptrs: *byte
+    blob_ns: *byte
+    counts: *byte
+    // Flat SoA index: slot = layer * PACK_ENTRY_CAP + entry.
+    // path start/len + data start/len inside that layer's blob.
     name_off: *byte
     name_len: *byte
     data_off: *byte
@@ -44,11 +50,28 @@ object Pack {
 }
 
 fn pack_ok(): i64 {
-    return Pack.ready
+    if (Pack.layer_n > 0) {
+        return 1
+    }
+    return 0
 }
 
+fn pack_layer_count(): i64 {
+    return Pack.layer_n
+}
+
+// Total indexed entries across all mounted layers (not unique paths).
 fn pack_count(): i64 {
-    return Pack.count
+    if (Pack.layer_n <= 0 || Pack.counts == null) {
+        return 0
+    }
+    var total: i64 = 0
+    var L: i64 = 0
+    while (L < Pack.layer_n) {
+        total = total + pack_peek64(Pack.counts, L)
+        L = L + 1
+    }
+    return total
 }
 
 fn pack_poke64(p: *byte, i: i64, v: i64) {
@@ -69,25 +92,49 @@ fn pack_u32(buf: *byte, off: i64): i64 {
     return bytes.read_u32_le(buf, off)
 }
 
-fn pack_ensure_index(): i64 {
-    if (Pack.name_off != null) {
+fn pack_slot(layer: i64, entry: i64): i64 {
+    return layer * PACK_ENTRY_CAP + entry
+}
+
+fn pack_ensure_tables(): i64 {
+    if (Pack.blob_ptrs != null) {
         return 1
     }
-    Pack.name_off = alloc(PACK_ENTRY_CAP * 8)
-    Pack.name_len = alloc(PACK_ENTRY_CAP * 8)
-    Pack.data_off = alloc(PACK_ENTRY_CAP * 8)
-    Pack.data_len = alloc(PACK_ENTRY_CAP * 8)
+    Pack.blob_ptrs = alloc(PACK_LAYER_CAP * 8)
+    Pack.blob_ns = alloc(PACK_LAYER_CAP * 8)
+    Pack.counts = alloc(PACK_LAYER_CAP * 8)
+    Pack.name_off = alloc(PACK_LAYER_CAP * PACK_ENTRY_CAP * 8)
+    Pack.name_len = alloc(PACK_LAYER_CAP * PACK_ENTRY_CAP * 8)
+    Pack.data_off = alloc(PACK_LAYER_CAP * PACK_ENTRY_CAP * 8)
+    Pack.data_len = alloc(PACK_LAYER_CAP * PACK_ENTRY_CAP * 8)
+    if (Pack.blob_ptrs == null || Pack.blob_ns == null || Pack.counts == null) {
+        return 0
+    }
     if (Pack.name_off == null || Pack.name_len == null || Pack.data_off == null || Pack.data_len == null) {
         return 0
+    }
+    var i: i64 = 0
+    while (i < PACK_LAYER_CAP) {
+        pack_poke64(Pack.blob_ptrs, i, 0)
+        pack_poke64(Pack.blob_ns, i, 0)
+        pack_poke64(Pack.counts, i, 0)
+        i = i + 1
     }
     return 1
 }
 
 fn pack_unmount() {
-    Pack.ready = 0
-    Pack.count = 0
-    Pack.blob_n = 0
-    // Blob stays allocated for bump-lifetime; remount reuses or reallocs.
+    Pack.layer_n = 0
+    if (Pack.counts == null) {
+        return
+    }
+    var i: i64 = 0
+    while (i < PACK_LAYER_CAP) {
+        pack_poke64(Pack.blob_ns, i, 0)
+        pack_poke64(Pack.counts, i, 0)
+        i = i + 1
+    }
+    // Blobs stay allocated for bump-lifetime; remount reuses or reallocs.
 }
 
 fn pack_path_eq(buf: *byte, off: i64, len: i64, rel: *byte): i64 {
@@ -110,15 +157,16 @@ fn pack_path_eq(buf: *byte, off: i64, len: i64, rel: *byte): i64 {
     return 1
 }
 
-fn pack_parse_blob(): i64 {
-    if (Pack.blob == null || Pack.blob_n < 12) {
+fn pack_layer_blob(layer: i64): *byte {
+    return pack_peek64(Pack.blob_ptrs, layer) as *byte
+}
+
+fn pack_parse_blob_at(layer: i64): i64 {
+    val b = pack_layer_blob(layer)
+    val n = pack_peek64(Pack.blob_ns, layer)
+    if (b == null || n < 12) {
         return 0
     }
-    if (pack_ensure_index() == 0) {
-        return 0
-    }
-    val b = Pack.blob
-    val n = Pack.blob_n
     if ((b[0] & 255) != PACK_MAGIC0 || (b[1] & 255) != PACK_MAGIC1 || (b[2] & 255) != PACK_MAGIC2 || (b[3] & 255) != PACK_MAGIC3) {
         return 0
     }
@@ -148,106 +196,176 @@ fn pack_parse_blob(): i64 {
         if (dlen < 0 || off + dlen > n) {
             return 0
         }
-        pack_poke64(Pack.name_off, i, name_off)
-        pack_poke64(Pack.name_len, i, plen)
-        pack_poke64(Pack.data_off, i, off)
-        pack_poke64(Pack.data_len, i, dlen)
+        val slot = pack_slot(layer, i)
+        pack_poke64(Pack.name_off, slot, name_off)
+        pack_poke64(Pack.name_len, slot, plen)
+        pack_poke64(Pack.data_off, slot, off)
+        pack_poke64(Pack.data_len, slot, dlen)
         off = off + dlen
         i = i + 1
     }
-    Pack.count = count
-    Pack.ready = 1
+    pack_poke64(Pack.counts, layer, count)
     return 1
 }
 
-// Mount pack from an absolute/relative filesystem path (NUL *byte).
-fn pack_mount_path(path: *byte): i64 {
-    pack_unmount()
+fn pack_ensure_layer_blob(layer: i64): *byte {
+    if (pack_ensure_tables() == 0) {
+        return null
+    }
+    var blob = pack_layer_blob(layer)
+    if (blob == null) {
+        blob = alloc(PACK_FILE_CAP)
+        if (blob == null) {
+            return null
+        }
+        pack_poke64(Pack.blob_ptrs, layer, blob as i64)
+    }
+    return blob
+}
+
+// Internal: write bytes into layer and parse. Does not change layer_n.
+fn pack_load_layer_from_path(layer: i64, path: *byte): i64 {
     if (path == null || path[0] == 0) {
         return 0
     }
-    if (Pack.blob == null) {
-        Pack.blob = alloc(PACK_FILE_CAP)
-        if (Pack.blob == null) {
-            return 0
-        }
+    val blob = pack_ensure_layer_blob(layer)
+    if (blob == null) {
+        return 0
     }
-    val (got, err) = io.read_into(c.fromCStr(path as *const c.char), Pack.blob, PACK_FILE_CAP as usize)
+    val (got, err) = io.read_into(c.fromCStr(path as *const c.char), blob, PACK_FILE_CAP as usize)
     if (err != null || got < 12) {
         return 0
     }
-    Pack.blob_n = got as i64
-    return pack_parse_blob()
+    pack_poke64(Pack.blob_ns, layer, got as i64)
+    return pack_parse_blob_at(layer)
 }
 
-// Mount pack resolved under engine.fs content root.
-fn pack_mount_content(rel: *byte): i64 {
-    pack_unmount()
+fn pack_load_layer_from_content(layer: i64, rel: *byte): i64 {
     if (rel == null || rel[0] == 0) {
         return 0
     }
-    if (Pack.blob == null) {
-        Pack.blob = alloc(PACK_FILE_CAP)
-        if (Pack.blob == null) {
-            return 0
-        }
+    val blob = pack_ensure_layer_blob(layer)
+    if (blob == null) {
+        return 0
     }
-    val n = fs_open_content(rel, Pack.blob, PACK_FILE_CAP)
+    val n = fs_open_content(rel, blob, PACK_FILE_CAP)
     if (n < 12) {
         return 0
     }
-    Pack.blob_n = n
-    return pack_parse_blob()
+    pack_poke64(Pack.blob_ns, layer, n)
+    return pack_parse_blob_at(layer)
 }
 
-fn pack_find(rel: *byte): i64 {
-    if (Pack.ready == 0 || rel == null) {
+// Mount pack as the sole base layer (clears any prior overlays). Absolute/relative path.
+fn pack_mount_path(path: *byte): i64 {
+    pack_unmount()
+    if (pack_load_layer_from_path(0, path) == 0) {
+        return 0
+    }
+    Pack.layer_n = 1
+    return 1
+}
+
+// Mount pack as the sole base layer under engine.fs content root.
+fn pack_mount_content(rel: *byte): i64 {
+    pack_unmount()
+    if (pack_load_layer_from_content(0, rel) == 0) {
+        return 0
+    }
+    Pack.layer_n = 1
+    return 1
+}
+
+// Append a DLC/mod overlay (later packs override earlier paths). Fails if no base or full.
+fn pack_overlay_path(path: *byte): i64 {
+    if (Pack.layer_n <= 0) {
+        return 0
+    }
+    if (Pack.layer_n >= PACK_LAYER_CAP) {
+        return 0
+    }
+    val layer = Pack.layer_n
+    if (pack_load_layer_from_path(layer, path) == 0) {
+        return 0
+    }
+    Pack.layer_n = layer + 1
+    return 1
+}
+
+fn pack_overlay_content(rel: *byte): i64 {
+    if (Pack.layer_n <= 0) {
+        return 0
+    }
+    if (Pack.layer_n >= PACK_LAYER_CAP) {
+        return 0
+    }
+    val layer = Pack.layer_n
+    if (pack_load_layer_from_content(layer, rel) == 0) {
+        return 0
+    }
+    Pack.layer_n = layer + 1
+    return 1
+}
+
+// Find (layer, entry). Returns packed key = layer * ENTRY_CAP + entry, or -1.
+fn pack_find_key(rel: *byte): i64 {
+    if (Pack.layer_n <= 0 || rel == null) {
         return 0 - 1
     }
-    var i: i64 = 0
-    while (i < Pack.count) {
-        val no = pack_peek64(Pack.name_off, i)
-        val nl = pack_peek64(Pack.name_len, i)
-        if (pack_path_eq(Pack.blob, no, nl, rel) != 0) {
-            return i
+    // Highest layer wins (DLC/mod overlay).
+    var L: i64 = Pack.layer_n - 1
+    while (L >= 0) {
+        val count = pack_peek64(Pack.counts, L)
+        val blob = pack_layer_blob(L)
+        var i: i64 = 0
+        while (i < count) {
+            val slot = pack_slot(L, i)
+            val no = pack_peek64(Pack.name_off, slot)
+            val nl = pack_peek64(Pack.name_len, slot)
+            if (pack_path_eq(blob, no, nl, rel) != 0) {
+                return slot
+            }
+            i = i + 1
         }
-        i = i + 1
+        L = L - 1
     }
     return 0 - 1
 }
 
 fn pack_exists(rel: *byte): i64 {
-    if (pack_find(rel) < 0) {
+    if (pack_find_key(rel) < 0) {
         return 0
     }
     return 1
 }
 
-// Copy packed entry into dest. Returns nbytes, or -1.
+// Copy packed entry into dest (overlay wins). Returns nbytes, or -1.
 fn pack_open(rel: *byte, dest: *byte, cap: i64): i64 {
     if (dest == null || cap <= 0) {
         return 0 - 1
     }
-    val idx = pack_find(rel)
-    if (idx < 0) {
+    val key = pack_find_key(rel)
+    if (key < 0) {
         return 0 - 1
     }
-    val dlen = pack_peek64(Pack.data_len, idx)
+    val layer = key / PACK_ENTRY_CAP
+    val dlen = pack_peek64(Pack.data_len, key)
     if (dlen > cap) {
         return 0 - 1
     }
-    val doff = pack_peek64(Pack.data_off, idx)
+    val doff = pack_peek64(Pack.data_off, key)
+    val blob = pack_layer_blob(layer)
     var i: i64 = 0
     while (i < dlen) {
-        dest[i] = Pack.blob[doff + i]
+        dest[i] = blob[doff + i]
         i = i + 1
     }
     return dlen
 }
 
-// Content read: mounted pack first, else fs content root.
+// Content read: stacked packs first (later overrides earlier), else fs content root.
 fn assets_read_content(rel: *byte, dest: *byte, cap: i64): i64 {
-    if (Pack.ready != 0 && pack_exists(rel) != 0) {
+    if (Pack.layer_n > 0 && pack_exists(rel) != 0) {
         return pack_open(rel, dest, cap)
     }
     return fs_open_content(rel, dest, cap)

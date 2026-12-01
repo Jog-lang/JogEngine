@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cook a JogEngine JPK1 asset pack (offline Must M6).
+"""Cook a JogEngine JPK1 asset pack (offline Must M6 / Later L3 overlays).
 
 Layout (little-endian, uncompressed — no zip dependency in Jog std):
   magic b"JPK1"
@@ -14,6 +14,7 @@ Layout (little-endian, uncompressed — no zip dependency in Jog std):
 Usage:
   scripts/pack-assets.py <content-dir> -o dist/game.jpk
   scripts/pack-assets.py examples/hybrid_demo/content -o examples/hybrid_demo/content.jpk
+  scripts/pack-assets.py examples/hybrid_demo/content_l3 -o examples/hybrid_demo/mod.jpk
 """
 from __future__ import annotations
 

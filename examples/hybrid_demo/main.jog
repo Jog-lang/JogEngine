@@ -800,6 +800,94 @@ fn smoke_assets_pack(): i64 {
     return 1
 }
 
+// Prove L3: DLC/mod overlay pack — later JPK overrides earlier paths; new paths appear.
+fn smoke_mod_overlay(): i64 {
+    if (assets_init(16) == 0) {
+        return 0
+    }
+    pack_unmount()
+    // Overlay without a base must fail.
+    if (pack_overlay_content(c"mod.jpk" as *byte) != 0) {
+        return 0
+    }
+    if (pack_layer_count() != 0) {
+        return 0
+    }
+    // Base ship pack.
+    if (pack_mount_content(c"content.jpk" as *byte) == 0) {
+        return 0
+    }
+    if (pack_ok() == 0 || pack_layer_count() != 1) {
+        return 0
+    }
+    // Path only in the overlay is absent from base.
+    if (pack_exists(c"smoke-l3.txt" as *byte) != 0) {
+        return 0
+    }
+    // DLC/mod overlay (demo-owned mod.jpk cooked from content_l3/).
+    if (pack_overlay_content(c"mod.jpk" as *byte) == 0) {
+        return 0
+    }
+    if (pack_layer_count() != 2) {
+        return 0
+    }
+    if (pack_exists(c"smoke-l3.txt" as *byte) == 0) {
+        return 0
+    }
+    if (pack_exists(c"smoke-m2.txt" as *byte) == 0) {
+        return 0
+    }
+    // New path loads from overlay only.
+    val h_new = assets_load_raw(c"smoke-l3.txt" as *byte)
+    if (h_new < 0) {
+        return 0
+    }
+    if (assets_nbytes_of(h_new) < 10) {
+        return 0
+    }
+    val new_ptr = assets_data_of(h_new)
+    if (new_ptr == null) {
+        return 0
+    }
+    // Expect "l3-mod-only\n" — 'l' then '3'
+    if ((new_ptr[0] & 255) != 108 || (new_ptr[1] & 255) != 51) {
+        return 0
+    }
+    // Overridden path: base was "hybrid-m2-…"; overlay is "hybrid-l3-override!\n".
+    val h_ovr = assets_load_raw(c"smoke-m2.txt" as *byte)
+    if (h_ovr < 0 || h_ovr == h_new) {
+        return 0
+    }
+    if (assets_nbytes_of(h_ovr) != 20) {
+        return 0
+    }
+    val ovr_ptr = assets_data_of(h_ovr)
+    if (ovr_ptr == null) {
+        return 0
+    }
+    // Byte 7: base 'm' (109) vs overlay 'l' (108)
+    if ((ovr_ptr[7] & 255) != 108) {
+        return 0
+    }
+    // Remount base alone clears overlays.
+    if (pack_mount_content(c"content.jpk" as *byte) == 0) {
+        return 0
+    }
+    if (pack_layer_count() != 1) {
+        return 0
+    }
+    if (pack_exists(c"smoke-l3.txt" as *byte) != 0) {
+        return 0
+    }
+    pack_unmount()
+    if (pack_ok() != 0 || pack_layer_count() != 0) {
+        return 0
+    }
+    assets_release(h_new)
+    assets_release(h_ovr)
+    return 1
+}
+
 // BusRunner — smoke counters + stock hybrid INPUT wiring (engine.hybrid).
 struct DemoBusRunner {
     tag: i64
@@ -1154,6 +1242,9 @@ fn main() {
         }
         if (smoke_assets_pack() == 0) {
             panic("hybrid_demo assets/pack failed\n")
+        }
+        if (smoke_mod_overlay() == 0) {
+            panic("hybrid_demo mod/DLC overlay pack failed\n")
         }
         if (smoke_hot_reload() == 0) {
             panic("hybrid_demo asset hot-reload failed\n")
