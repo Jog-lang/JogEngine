@@ -4,11 +4,11 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 
 | | |
 |---|---|
-| Packages | `engine.scene`, `bus`, `level`, `physics`, `input`, `nav`, `look`, `graphics`, `mapui`, `audio`, `persist`, `render2d` UI kit, plus `fs` / `platform_sdl` / `assets` |
+| Packages | `engine.scene`, `bus`, `level`, `physics`, `input`, `nav`, `look`, `graphics`, `mapui`, `hybrid`, `audio`, `persist`, `render2d` UI kit, plus `fs` / `platform_sdl` / `assets` |
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
-| Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) |
-| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs + action map + audio clips + persist blobs + soft-FB UI kit |
-| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad; S5 register bundles; S6 cook |
+| Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) via `engine.hybrid` register |
+| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs + action map + audio clips + persist blobs + soft-FB UI kit + hybrid register |
+| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad; S6 cook |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
@@ -32,6 +32,8 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Offline S4:** Soft-FB immediate UI kit on `engine.render2d` (`ui.jog`): bordered panel (`r2d_ui_panel_border`), built-in 5×7 glyph-strip text (`r2d_ui_text` / `r2d_ui_glyph`), and button hit-test helpers (`r2d_ui_hit` / `r2d_ui_button` / `r2d_ui_button_label`). Bind the soft fb with `r2d_bind_fb` first. Demos own labels; no Node UI. `hybrid_demo` smoke draws a panel + `UI` label + clickable `OK` button with synthetic pointer coords.
 
+**Offline S5:** Package register bundle on `engine.hybrid` (Bevy Plugin analogue for PhaseQueue). `hybrid_bind(scene, world, player)` + `hybrid_bind_hooks(scene)` + `hybrid_register()` wires `HYBRID_KIND_POLL` / `SIM` / `PRESENT` into the PhaseQueue in one call. Stock `HybridRunner` / `HybridBusRunner` (or free `hybrid_poll` / `hybrid_sim` / `hybrid_present` + `hybrid_bus_on_event`) run the hybrid stack; demos may wrap for smoke counters / bus injects. SystemRunner is still passed to `app_frame` each tick (PhaseQueue stores kind+ud only). `hybrid_demo` uses the register path.
+
 ---
 
 ## Package roles
@@ -50,6 +52,7 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 | **look** | Relative mouse → yaw/pitch + clamp (`LookController`); play-mode gate | Movement; map overlay |
 | **graphics** | Soft ARGB fb, DDA 3D / full-frame 2D (`PresentBackend`) | Corner map overlay (mapui), SDL upload (`platform_sdl`) |
 | **mapui** | Overlay, mouse-lock policy, click create/destroy; toggle via action | Full-frame 2D view (`gfx` `GFX_VIEW_2D`); key binds (demo/`input`) |
+| **hybrid** | PhaseQueue register + stock POLL/SIM/PRESENT runners / bus wiring | Demo content, binds, smoke injects, save schema |
 | **audio** | Clip table, voices, bus volumes, `AudioBackend` pump | WAV decode helpers; callback mix; game music logic |
 | **persist** | Capped blob write/read/exists under user root | Save schema; JSON codec; level/scene blobs |
 | **render2d** | Atlas/sprites + soft-FB UI kit (panel/text/button) | Game menus/layout; Node tree; SDL widgets |
@@ -60,7 +63,7 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 ## Frame loop / event flow
 
-`app_frame` runs PhaseQueue slots. `hybrid_demo` registers three kinds and a `DemoBusRunner`.
+`app_frame` runs PhaseQueue slots. `hybrid_demo` calls `hybrid_register()` (three kinds) and wraps stock hybrid slots with a `DemoBusRunner` for smoke counters.
 
 ```mermaid
 sequenceDiagram
@@ -271,8 +274,8 @@ Content replaceability: demos own grids via `level_load` / `level_seed_room` / J
 5. `input_bind` for move + toggle actions; `input_set_mode(PLAY)`
 6. `hybrid_seed_scene` (demo map + cubes); `phys_rebuild`
 7. `nav_init` + speed/radius/FOV/eye + `look_apply_default_pitch` + `nav_bind_camera`
-8. `scene_set_hook` for EVENTS / PHYSICS / LEVEL / GRAPHICS
-9. PhaseQueue: POLL / SIM / PRESENT → `DemoRunner`
+8. `hybrid_bind(scene, world, player)` + `hybrid_bind_hooks(scene)` + `hybrid_register()` (S5)
+9. Loop runner: stock `HybridRunner`, or demo wrapper calling `hybrid_poll` / `hybrid_sim` / `hybrid_present`
 10. `plat_sdl_init_video` / `sdl_shell_open` / `sdl_platform`
 11. Loop: `app_frame` → `sdl_shell_sync_mouse` → `sdl_shell_present`
 

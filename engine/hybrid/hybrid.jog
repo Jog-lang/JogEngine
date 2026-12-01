@@ -1,0 +1,212 @@
+// Hybrid package register (offline S5) — Bevy Plugin analogue for PhaseQueue.
+// Package: engine.hybrid — one-call slot wiring + stock POLL/SIM/PRESENT runners.
+//
+// Owns: HYBRID_KIND_* ids, hybrid_register / hybrid_bind_hooks / hybrid_bind,
+//       stock HybridBusRunner + HybridRunner, free hybrid_poll/sim/present slots.
+// Does not own: demo content, key binds, smoke injection, save schema, UI labels.
+// Callers still pass a SystemRunner into app_frame each tick (PhaseQueue stores
+// kind+ud only; runner is not retained at register time — same as Bevy schedules).
+//
+// Recipe: hybrid_bind(scene, world, player) → hybrid_bind_hooks(scene) →
+//         hybrid_register() → app_frame(..., HybridRunner or demo wrapper, ...).
+
+import jog_engine.engine.core
+import jog_engine.engine.world
+import jog_engine.engine.scene
+import jog_engine.engine.bus
+import jog_engine.engine.level
+import jog_engine.engine.physics
+import jog_engine.engine.input
+import jog_engine.engine.nav
+import jog_engine.engine.look
+import jog_engine.engine.graphics
+import jog_engine.engine.mapui
+
+// PhaseQueue kind ids for the hybrid stack (stable; demos may alias).
+val HYBRID_KIND_POLL: i64 = 1
+val HYBRID_KIND_SIM: i64 = 2
+val HYBRID_KIND_PRESENT: i64 = 3
+
+// Left mouse button id for map click-edit (matches JogSDL / hybrid_demo).
+val HYBRID_MOUSE_BTN_LEFT: i64 = 1
+
+// Bound host for stock HybridRunner / HybridBusRunner (demo may use free procs instead).
+var hybrid_scene: *Scene = null
+var hybrid_world: *World = null
+var hybrid_player: i64 = 0
+var hybrid_quit_flag: i64 = 0
+var hybrid_ready: i64 = 0
+
+// Bind scene/world/player used by stock HybridRunner + HybridBusRunner.
+fn hybrid_bind(scene: *Scene, world: *World, player: i64) {
+    hybrid_scene = scene
+    hybrid_world = world
+    hybrid_player = player
+    hybrid_quit_flag = 0
+    hybrid_ready = 1
+}
+
+fn hybrid_ok(): i64 {
+    return hybrid_ready
+}
+
+fn hybrid_scene_get(): *Scene {
+    return hybrid_scene
+}
+
+fn hybrid_world_get(): *World {
+    return hybrid_world
+}
+
+fn hybrid_player_get(): i64 {
+    return hybrid_player
+}
+
+fn hybrid_quit(): i64 {
+    return hybrid_quit_flag
+}
+
+fn hybrid_clear_quit() {
+    hybrid_quit_flag = 0
+}
+
+// Enable EVENTS / PHYSICS / LEVEL / GRAPHICS hook bits (ud null — siblings use globals).
+fn hybrid_bind_hooks(s: *Scene) {
+    scene_set_hook(s, SCENE_HOOK_EVENTS, null)
+    scene_set_hook(s, SCENE_HOOK_PHYSICS, null)
+    scene_set_hook(s, SCENE_HOOK_LEVEL, null)
+    scene_set_hook(s, SCENE_HOOK_GRAPHICS, null)
+}
+
+// Bevy Plugin analogue: register POLL / SIM / PRESENT kinds into PhaseQueue once.
+// Returns 0 if any slot fails (cap / init). Does not store a SystemRunner — pass
+// HybridRunner (or a demo wrapper) to app_frame each frame.
+fn hybrid_register(): i64 {
+    if (phase_queue_add(PHASE_POLL, HYBRID_KIND_POLL, null) == 0) {
+        return 0
+    }
+    if (phase_queue_add(PHASE_SIM, HYBRID_KIND_SIM, null) == 0) {
+        return 0
+    }
+    if (phase_queue_add(PHASE_PRESENT, HYBRID_KIND_PRESENT, null) == 0) {
+        return 0
+    }
+    return 1
+}
+
+// Stock INPUT wiring: KEY → action map + nav/mapui poll; MOVE → look; MOUSE → map click; QUIT.
+fn hybrid_bus_on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, ud: *byte, s: *Scene) {
+    if (phase == BUS_PHASE_INPUT) {
+        if (ty == BUS_EV_KEY) {
+            input_on_key(a, b)
+            nav_poll_actions()
+            mapui_poll_actions()
+        }
+        if (ty == BUS_EV_MOUSE_MOVE) {
+            look_on_mouse_move(a, b)
+        }
+        if (ty == BUS_EV_MOUSE) {
+            if (c == HYBRID_MOUSE_BTN_LEFT && d != 0 && s != null) {
+                mapui_click(s, a, b)
+            }
+        }
+    }
+    if (ty == BUS_EV_QUIT) {
+        hybrid_quit_flag = 1
+    }
+}
+
+// Stock BusRunner — uses hybrid_bind scene; demos with counters wrap via hybrid_bus_on_event.
+struct HybridBusRunner {
+    tag: i64
+}
+
+fn *HybridBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, ud: *byte) {
+    hybrid_bus_on_event(phase, ty, a, b, c, d, ud, hybrid_scene)
+}
+
+fn hybrid_default_bus(): HybridBusRunner {
+    return HybridBusRunner(tag: 0)
+}
+
+// POLL slot: clear action edges, scene events begin, dispatch INPUT.
+fn hybrid_poll(s: *Scene, bus_runner: BusRunner) {
+    input_clear_edges()
+    if (s != null) {
+        scene_events_begin(s)
+    }
+    bus_dispatch(BUS_PHASE_INPUT, bus_runner)
+}
+
+var hybrid_sim_ticks: i64 = 0
+var hybrid_present_ticks: i64 = 0
+
+// SIM slot: tick bus, phys_step, nav_step (map closed), level_rebuild → LevelRunner.
+fn hybrid_sim(s: *Scene, world: *World, player: i64, dt: f64, bus_runner: BusRunner, level_runner: LevelRunner) {
+    if (s == null) {
+        return
+    }
+    scene_events_sim(s)
+    hybrid_sim_ticks = hybrid_sim_ticks + 1
+    bus_push_tick(hybrid_sim_ticks)
+    bus_dispatch(BUS_PHASE_SIM, bus_runner)
+    scene_physics_step(s, dt)
+    if (scene_has_hook(s, SCENE_HOOK_PHYSICS) != 0) {
+        phys_step(s, dt)
+    }
+    if (mapui_visible() == 0) {
+        nav_step(s, dt)
+        if (world != null) {
+            nav_sync_world(world, player)
+        }
+    }
+    scene_level_rebuild(s)
+    level_rebuild(s, level_runner, null)
+}
+
+// PRESENT slot: RENDER bus, gfx_present + mapui overlay, scene events end.
+fn hybrid_present(s: *Scene, dt: f64, bus_runner: BusRunner) {
+    if (s == null) {
+        return
+    }
+    hybrid_present_ticks = hybrid_present_ticks + 1
+    bus_push_custom(BUS_PHASE_RENDER, 1, hybrid_present_ticks, 0)
+    bus_dispatch(BUS_PHASE_RENDER, bus_runner)
+    scene_graphics_present(s, dt)
+    if (scene_has_hook(s, SCENE_HOOK_GRAPHICS) != 0) {
+        gfx_present(s, dt)
+        mapui_draw(s, gfx_fb_ptr(), gfx_fb_width(), gfx_fb_height(), nav_pos_x(), nav_pos_y())
+    }
+    scene_events_end(s)
+}
+
+// Stock SystemRunner — uses hybrid_bind host + HybridBusRunner + PhysLevelRunner.
+struct HybridRunner {
+    tag: i64
+}
+
+fn *HybridRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
+    var bus = HybridBusRunner(tag: 0)
+    var lvl = phys_level_runner()
+    var s = hybrid_scene
+    var w = hybrid_world
+    if (w == null) {
+        w = world
+    }
+    if (kind == HYBRID_KIND_POLL) {
+        hybrid_poll(s, bus as BusRunner)
+        return
+    }
+    if (kind == HYBRID_KIND_SIM) {
+        hybrid_sim(s, w, hybrid_player, dt, bus as BusRunner, lvl as LevelRunner)
+        return
+    }
+    if (kind == HYBRID_KIND_PRESENT) {
+        hybrid_present(s, dt, bus as BusRunner)
+        return
+    }
+}
+
+fn hybrid_default_runner(): HybridRunner {
+    return HybridRunner(tag: 0)
+}

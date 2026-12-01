@@ -1,10 +1,10 @@
 // Hybrid demo: scene + bus + level + physics + WASD + mouse look + PresentBackend + M map (JOG-252…261).
 // Proof shell for the hybrid 2D/3D stack (not Dust2). Wires replaceable seams with stock impls.
-// Offline M1–M6/S3 + M5 + S1 + S2 + S4: fs roots, SDL shell, assets/JPK, JLV1 blobs, action map,
-// audio clips, persist settings/save blobs, soft-FB UI kit (panel/text/button).
+// Offline M1–M6/S3 + M5 + S1 + S2 + S4 + S5: fs roots, SDL shell, assets/JPK, JLV1 blobs, action map,
+// audio clips, persist settings/save blobs, soft-FB UI kit, hybrid_register PhaseQueue bundle.
 // Demo still owns map/prop content + key binds + save schema + UI labels (JOG-268) via seed.jog / content/.
 //
-// Frame (via engine.app PhaseQueue):
+// Frame (via engine.app PhaseQueue + engine.hybrid):
 //   POLL  — SdlPlatform → bus_push_*; INPUT (KEY→input+nav/mapui poll, MOVE→look, MOUSE→click)
 //   SIM   — tick bus; phys_step; nav_step (if map closed); level_rebuild → phys_rebuild
 //   PRESENT — gfx_present (CPU DDA/2D) then mapui_draw overlay; bus frame_end
@@ -28,6 +28,7 @@ import jog_engine.engine.nav
 import jog_engine.engine.look
 import jog_engine.engine.graphics
 import jog_engine.engine.mapui
+import jog_engine.engine.hybrid
 import jog_engine.engine.jobs
 import jog_engine.engine.msg
 import jog_engine.engine.assets
@@ -44,9 +45,6 @@ val FB_W32: i32 = 160
 val FB_H32: i32 = 100
 val FB_BYTES: u64 = 64000
 val SMOKE_FRAMES: i64 = 30
-val KIND_POLL: i64 = 1
-val KIND_SIM: i64 = 2
-val KIND_PRESENT: i64 = 3
 var g_scene: *Scene = null
 var g_world: *World = null
 var g_player: i64 = 0
@@ -59,12 +57,9 @@ var bus_sim_seen: i64 = 0
 var bus_render_seen: i64 = 0
 var smoke_key_pushed: i64 = 0
 var level_rebuild_hits: i64 = 0
-var phys_step_hits: i64 = 0
-var gfx_present_hits: i64 = 0
 var smoke_map_pushed: i64 = 0
 var smoke_click_pushed: i64 = 0
 var smoke_look_pushed: i64 = 0
-val MOUSE_BTN_LEFT: i64 = 1
 
 fn wants_smoke(): i64 {
     val (v, ok) = os.env("JOGENGINE_HYBRID_SMOKE")
@@ -508,7 +503,7 @@ fn smoke_assets_pack(): i64 {
     return 1
 }
 
-// BusRunner — KEY → action map; look/mapui/nav consume actions; counts phase hits; honors QUIT.
+// BusRunner — smoke counters + stock hybrid INPUT wiring (engine.hybrid).
 struct DemoBusRunner {
     tag: i64
 }
@@ -516,21 +511,6 @@ struct DemoBusRunner {
 fn *DemoBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, ud: *byte) {
     if (phase == BUS_PHASE_INPUT) {
         bus_input_seen = bus_input_seen + 1
-        if (ty == BUS_EV_KEY) {
-            input_on_key(a, b)
-            nav_poll_actions()
-            mapui_poll_actions()
-        }
-        if (ty == BUS_EV_MOUSE_MOVE) {
-            // look gates on INPUT_MODE_PLAY (set when map closes).
-            look_on_mouse_move(a, b)
-        }
-        if (ty == BUS_EV_MOUSE) {
-            // Left button down on open map → create/destroy wall (dirties level).
-            if (c == MOUSE_BTN_LEFT && d != 0 && g_scene != null) {
-                mapui_click(g_scene, a, b)
-            }
-        }
     }
     if (phase == BUS_PHASE_SIM) {
         bus_sim_seen = bus_sim_seen + 1
@@ -538,7 +518,8 @@ fn *DemoBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, 
     if (phase == BUS_PHASE_RENDER) {
         bus_render_seen = bus_render_seen + 1
     }
-    if (ty == BUS_EV_QUIT) {
+    hybrid_bus_on_event(phase, ty, a, b, c, d, ud, g_scene)
+    if (hybrid_quit() != 0) {
         bus_quit = 1
     }
 }
@@ -552,19 +533,15 @@ fn *DemoLevelRunner.on_rebuild(s: *Scene, ud: *byte) {
     phys_rebuild(s)
 }
 
+// Demo SystemRunner: smoke bus injects on POLL, then stock hybrid_poll/sim/present slots.
 struct DemoRunner {
     tag: i64
 }
 
 fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
     var bus_runner = DemoBusRunner(tag: 0)
-    if (kind == KIND_POLL) {
+    if (kind == HYBRID_KIND_POLL) {
         poll_hits = poll_hits + 1
-        // Edges are per-POLL; clear before feeding this frame's KEY events.
-        input_clear_edges()
-        if (g_scene != null) {
-            scene_events_begin(g_scene)
-        }
         // Smoke: hold W via bus; mouse look while map closed; later M opens map.
         if (smoke_key_pushed == 0) {
             bus_push_key(Scancode.W as i64, 1)
@@ -592,55 +569,27 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
         if (smoke_click_pushed == 0 && smoke_map_pushed >= 2 && poll_hits >= 14) {
             val cx = 8 + 6 * 5 + 2
             val cy = 8 + 6 * 5 + 2
-            bus_push_mouse(cx, cy, MOUSE_BTN_LEFT, 1)
+            bus_push_mouse(cx, cy, HYBRID_MOUSE_BTN_LEFT, 1)
             smoke_click_pushed = 1
         }
         if (smoke_click_pushed == 1 && poll_hits >= 16) {
             val cx = 8 + 6 * 5 + 2
             val cy = 8 + 6 * 5 + 2
-            bus_push_mouse(cx, cy, MOUSE_BTN_LEFT, 1)
+            bus_push_mouse(cx, cy, HYBRID_MOUSE_BTN_LEFT, 1)
             smoke_click_pushed = 2
         }
-        bus_dispatch(BUS_PHASE_INPUT, bus_runner as BusRunner)
+        hybrid_poll(g_scene, bus_runner as BusRunner)
         return
     }
-    if (kind == KIND_SIM) {
+    if (kind == HYBRID_KIND_SIM) {
         sim_hits = sim_hits + 1
-        if (g_scene != null) {
-            scene_events_sim(g_scene)
-            bus_push_tick(sim_hits)
-            bus_dispatch(BUS_PHASE_SIM, bus_runner as BusRunner)
-            scene_physics_step(g_scene, dt)
-            if (scene_has_hook(g_scene, SCENE_HOOK_PHYSICS) != 0) {
-                phys_step(g_scene, dt)
-                phys_step_hits = phys_step_hits + 1
-            }
-            // WASD → phys while map closed (map owns the cursor when open).
-            if (mapui_visible() == 0) {
-                nav_step(g_scene, dt)
-                if (g_world != null) {
-                    nav_sync_world(g_world, g_player)
-                }
-            }
-            scene_level_rebuild(g_scene)
-            var level_runner = DemoLevelRunner(tag: 0)
-            level_rebuild(g_scene, level_runner as LevelRunner, null)
-        }
+        var level_runner = DemoLevelRunner(tag: 0)
+        hybrid_sim(g_scene, g_world, g_player, dt, bus_runner as BusRunner, level_runner as LevelRunner)
         return
     }
-    if (kind == KIND_PRESENT) {
+    if (kind == HYBRID_KIND_PRESENT) {
         present_hits = present_hits + 1
-        if (g_scene != null) {
-            bus_push_custom(BUS_PHASE_RENDER, 1, present_hits, 0)
-            bus_dispatch(BUS_PHASE_RENDER, bus_runner as BusRunner)
-            scene_graphics_present(g_scene, dt)
-            if (scene_has_hook(g_scene, SCENE_HOOK_GRAPHICS) != 0) {
-                gfx_present(g_scene, dt)
-                gfx_present_hits = gfx_present_hits + 1
-                mapui_draw(g_scene, gfx_fb_ptr(), gfx_fb_width(), gfx_fb_height(), nav_pos_x(), nav_pos_y())
-            }
-            scene_events_end(g_scene)
-        }
+        hybrid_present(g_scene, dt, bus_runner as BusRunner)
         return
     }
 }
@@ -829,25 +778,20 @@ fn main() {
     nav_bind_camera()
     nav_sync_world(&world, player)
 
-    scene_set_hook(&scene, SCENE_HOOK_EVENTS, null)
-    scene_set_hook(&scene, SCENE_HOOK_PHYSICS, null)
-    scene_set_hook(&scene, SCENE_HOOK_LEVEL, null)
-    scene_set_hook(&scene, SCENE_HOOK_GRAPHICS, null)
+    // S5: Bevy Plugin-style hybrid register (hooks + PhaseQueue POLL/SIM/PRESENT).
+    hybrid_bind(&scene, &world, player)
+    hybrid_bind_hooks(&scene)
     if (scene_has_hook(&scene, SCENE_HOOK_EVENTS) == 0) {
         panic("hybrid_demo events hook missing\n")
     }
     if (scene_has_hook(&scene, SCENE_HOOK_GRAPHICS) == 0) {
         panic("hybrid_demo graphics hook missing\n")
     }
-
-    if (phase_queue_add(PHASE_POLL, KIND_POLL, null) == 0) {
-        panic("hybrid_demo register poll failed\n")
+    if (hybrid_register() == 0) {
+        panic("hybrid_demo hybrid_register failed\n")
     }
-    if (phase_queue_add(PHASE_SIM, KIND_SIM, null) == 0) {
-        panic("hybrid_demo register sim failed\n")
-    }
-    if (phase_queue_add(PHASE_PRESENT, KIND_PRESENT, null) == 0) {
-        panic("hybrid_demo register present failed\n")
+    if (phase_queue_count() < 3) {
+        panic("hybrid_demo PhaseQueue short after hybrid_register\n")
     }
 
     if (plat_sdl_init_video() == 0) {
@@ -899,8 +843,7 @@ fn main() {
     smoke_click_pushed = 0
     smoke_look_pushed = 0
     level_rebuild_hits = 0
-    phys_step_hits = 0
-    gfx_present_hits = 0
+    hybrid_clear_quit()
     // FPS-style lock while map closed; unlock when M opens the overlay.
     sdl_shell_sync_mouse(&shell, 1)
     // Drop the relative-mode grab flush so the first frame does not yaw wildly.
@@ -970,7 +913,7 @@ fn main() {
     var running: i64 = 1
     while (running != 0) {
         val quit = app_frame(clock as Clock, platform as Platform, runner as SystemRunner, &world)
-        if (quit != 0 || bus_quit != 0) {
+        if (quit != 0 || bus_quit != 0 || hybrid_quit() != 0) {
             running = 0
             break
         }
@@ -1031,7 +974,7 @@ fn main() {
         if (phys_wall_count() < 1) {
             panic("hybrid_demo phys walls empty\n")
         }
-        if (phys_step_hits < SMOKE_FRAMES) {
+        if (phys_steps() < SMOKE_FRAMES) {
             panic("hybrid_demo phys step short\n")
         }
         if (phys_ok() == 0) {
@@ -1146,11 +1089,8 @@ fn main() {
         present_backend.begin_frame(&scene, 0.0)
         present_backend.present_3d(&scene, 0.0)
         present_backend.end_frame(&scene, 0.0)
-        if (gfx_present_hits < SMOKE_FRAMES) {
+        if (gfx_presents() < SMOKE_FRAMES) {
             panic("hybrid_demo gfx present short\n")
-        }
-        if (gfx_presents() < 1) {
-            panic("hybrid_demo gfx presents empty\n")
         }
         if (gfx_cubes() < 1) {
             panic("hybrid_demo gfx cubes missing\n")
