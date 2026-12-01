@@ -2,13 +2,13 @@
 // Package: engine.nav — WASD pose on the floor plane + r3d camera bind.
 //
 // Offline M5: move intent from engine.input actions (MOVE_*/STRAFE_*), not raw
-// scancodes. Demo binds keys via input_bind; nav_step reads input_down while
+// scancodes. Demo binds keys via Input.bind; Nav.step reads Input.down_get while
 // INPUT_MODE_PLAY. phys_try_move_circle resolves. Floor plane (x,y) matches
 // physics and r3d; Transform3 stores (x, height=0, y_floor).
-// View basis: dir + plane (FOV half-width NAV_DEFAULT_PLANE); yaw via nav_rotate_yaw
+// View basis: dir + plane (FOV half-width NAV_DEFAULT_PLANE); yaw via Nav.rotate_yaw
 // (sign chosen by engine.look); pitch stored here, applied in r3d_bind_camera.
-// Demos skip nav_step while mapui is open. Replaceable: NavController.
-// object Nav owns pose; nav_* free fns are the exportable API.
+// Demos skip Nav.step while mapui is open. Replaceable: NavController.
+// object Nav owns pose; public API is Nav.* methods (free poke helpers stay private-ish).
 
 import std.math
 import jog_engine.engine.scene
@@ -23,6 +23,7 @@ val NAV_DEFAULT_PLANE: f64 = 0.66
 val NAV_EYE_Z: f64 = 0.5
 
 // Package singleton floor pose (JOG-266). Move bits come from engine.input.
+/** object `Nav`. */
 object Nav {
     x: f64
     y: f64
@@ -43,13 +44,17 @@ object Nav {
 }
 
 // Replaceable seam — demos may swap; DefaultNav is the stock controller.
+/** interface struct `NavController`. */
 interface struct NavController {
+    /** `on_key` @param scancode @param down. */
     fn on_key(scancode: i64, down: i64)
+    /** `step` @param s @param dt. */
     fn step(s: *Scene, dt: f64)
 }
 
 // Spawn pose + facing; builds perpendicular plane; clears stats.
-fn nav_init(x: f64, y: f64, dir_x: f64, dir_y: f64): i64 {
+/** `Nav.init` @param x @param y @param dir_x @param dir_y @return i64. */
+fn Nav.init(x: f64, y: f64, dir_x: f64, dir_y: f64): i64 {
     Nav.x = x
     Nav.y = y
     Nav.dir_x = dir_x
@@ -70,26 +75,30 @@ fn nav_init(x: f64, y: f64, dir_x: f64, dir_y: f64): i64 {
     return 1
 }
 
-fn nav_ok(): i64 {
+/** `Nav.ok` @return i64. */
+fn Nav.ok(): i64 {
     return Nav.ready
 }
 
 // Convenience: bind WASD scancodes to stock move actions (demo may call input_bind).
-fn nav_bind_keys(sc_w: i64, sc_a: i64, sc_s: i64, sc_d: i64) {
-    input_bind(ACTION_MOVE_FORWARD, sc_w)
-    input_bind(ACTION_STRAFE_LEFT, sc_a)
-    input_bind(ACTION_MOVE_BACK, sc_s)
-    input_bind(ACTION_STRAFE_RIGHT, sc_d)
+/** `Nav.bind_keys` @param sc_w @param sc_a @param sc_s @param sc_d. */
+fn Nav.bind_keys(sc_w: i64, sc_a: i64, sc_s: i64, sc_d: i64) {
+    Input.bind(ACTION_MOVE_FORWARD, sc_w)
+    Input.bind(ACTION_STRAFE_LEFT, sc_a)
+    Input.bind(ACTION_MOVE_BACK, sc_s)
+    Input.bind(ACTION_STRAFE_RIGHT, sc_d)
 }
 
-fn nav_set_speed(v: f64) {
+/** `Nav.set_speed` @param v. */
+fn Nav.set_speed(v: f64) {
     Nav.speed = v
     if (Nav.speed < 0.0) {
         Nav.speed = 0.0
     }
 }
 
-fn nav_set_radius(r: f64) {
+/** `Nav.set_radius` @param r. */
+fn Nav.set_radius(r: f64) {
     Nav.radius = r
     if (Nav.radius < 0.05) {
         Nav.radius = 0.05
@@ -97,7 +106,8 @@ fn nav_set_radius(r: f64) {
 }
 
 // FOV half-width for camera plane; rebuilds plane from current dir.
-fn nav_set_plane_scale(scale: f64) {
+/** `Nav.set_plane_scale` @param scale. */
+fn Nav.set_plane_scale(scale: f64) {
     Nav.plane_scale = scale
     if (Nav.plane_scale < 0.05) {
         Nav.plane_scale = 0.05
@@ -106,19 +116,23 @@ fn nav_set_plane_scale(scale: f64) {
     Nav.plane_y = Nav.dir_x * Nav.plane_scale
 }
 
-fn nav_set_eye_z(z: f64) {
+/** `Nav.set_eye_z` @param z. */
+fn Nav.set_eye_z(z: f64) {
     Nav.eye_z = z
 }
 
-fn nav_eye_z_get(): f64 {
+/** `Nav.eye_z_get` @return f64. */
+fn Nav.eye_z_get(): f64 {
     return Nav.eye_z
 }
 
-fn nav_plane_scale_get(): f64 {
+/** `Nav.plane_scale_get` @return f64. */
+fn Nav.plane_scale_get(): f64 {
     return Nav.plane_scale
 }
 
-fn nav_set_pose(x: f64, y: f64, dir_x: f64, dir_y: f64) {
+/** `Nav.set_pose` @param x @param y @param dir_x @param dir_y. */
+fn Nav.set_pose(x: f64, y: f64, dir_x: f64, dir_y: f64) {
     Nav.x = x
     Nav.y = y
     Nav.dir_x = dir_x
@@ -133,7 +147,8 @@ fn nav_set_pose(x: f64, y: f64, dir_x: f64, dir_y: f64) {
 }
 
 // Rotate view basis (dir + plane) by yaw radians. Sign is chosen by engine.look.
-fn nav_rotate_yaw(radians: f64) {
+/** `Nav.rotate_yaw` @param radians. */
+fn Nav.rotate_yaw(radians: f64) {
     val c = cos(radians)
     val s = sin(radians)
     val dx = Nav.dir_x
@@ -146,59 +161,73 @@ fn nav_rotate_yaw(radians: f64) {
     Nav.plane_y = px * s + py * c
 }
 
-fn nav_pitch_get(): f64 {
+/** `Nav.pitch_get` @return f64. */
+fn Nav.pitch_get(): f64 {
     return Nav.pitch
 }
 
-fn nav_set_pitch(pitch: f64) {
+/** `Nav.set_pitch` @param pitch. */
+fn Nav.set_pitch(pitch: f64) {
     Nav.pitch = pitch
 }
 
-fn nav_add_pitch(delta: f64) {
+/** `Nav.add_pitch` @param delta. */
+fn Nav.add_pitch(delta: f64) {
     Nav.pitch = Nav.pitch + delta
 }
 
-fn nav_pos_x(): f64 {
+/** `Nav.pos_x` @return f64. */
+fn Nav.pos_x(): f64 {
     return Nav.x
 }
 
-fn nav_pos_y(): f64 {
+/** `Nav.pos_y` @return f64. */
+fn Nav.pos_y(): f64 {
     return Nav.y
 }
 
-fn nav_dir_x_get(): f64 {
+/** `Nav.dir_x_get` @return f64. */
+fn Nav.dir_x_get(): f64 {
     return Nav.dir_x
 }
 
-fn nav_dir_y_get(): f64 {
+/** `Nav.dir_y_get` @return f64. */
+fn Nav.dir_y_get(): f64 {
     return Nav.dir_y
 }
 
-fn nav_plane_x_get(): f64 {
+/** `Nav.plane_x_get` @return f64. */
+fn Nav.plane_x_get(): f64 {
     return Nav.plane_x
 }
 
-fn nav_plane_y_get(): f64 {
+/** `Nav.plane_y_get` @return f64. */
+fn Nav.plane_y_get(): f64 {
     return Nav.plane_y
 }
 
-fn nav_steps(): i64 {
+/** `Nav.steps` @return i64. */
+fn Nav.steps(): i64 {
     return Nav.step_count
 }
 
-fn nav_moves(): i64 {
+/** `Nav.moves` @return i64. */
+fn Nav.moves(): i64 {
     return Nav.move_frames
 }
 
-fn nav_hits(): i64 {
+/** `Nav.hits` @return i64. */
+fn Nav.hits(): i64 {
     return Nav.wall_hits
 }
 
-fn nav_keys(): i64 {
+/** `Nav.keys` @return i64. */
+fn Nav.keys(): i64 {
     return Nav.keys_seen
 }
 
-fn nav_reset_stats() {
+/** `Nav.reset_stats`. */
+fn Nav.reset_stats() {
     Nav.step_count = 0
     Nav.move_frames = 0
     Nav.wall_hits = 0
@@ -206,72 +235,76 @@ fn nav_reset_stats() {
 }
 
 // Feed KEY into action map (NavController seam / demos that wire nav only).
-fn nav_on_key(scancode: i64, down: i64) {
-    input_on_key(scancode, down)
-    if (input_just_pressed(ACTION_MOVE_FORWARD) != 0) {
+/** `Nav.on_key` @param scancode @param down. */
+fn Nav.on_key(scancode: i64, down: i64) {
+    Input.on_key(scancode, down)
+    if (Input.just_pressed(ACTION_MOVE_FORWARD) != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
-    if (input_just_pressed(ACTION_MOVE_BACK) != 0) {
+    if (Input.just_pressed(ACTION_MOVE_BACK) != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
-    if (input_just_pressed(ACTION_STRAFE_LEFT) != 0) {
+    if (Input.just_pressed(ACTION_STRAFE_LEFT) != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
-    if (input_just_pressed(ACTION_STRAFE_RIGHT) != 0) {
+    if (Input.just_pressed(ACTION_STRAFE_RIGHT) != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
 }
 
 // Count move-action press edges after the demo already called input_on_key.
-fn nav_poll_actions() {
-    if (input_just_pressed(ACTION_MOVE_FORWARD) != 0) {
+/** `Nav.poll_actions`. */
+fn Nav.poll_actions() {
+    if (Input.just_pressed(ACTION_MOVE_FORWARD) != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
-    if (input_just_pressed(ACTION_MOVE_BACK) != 0) {
+    if (Input.just_pressed(ACTION_MOVE_BACK) != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
-    if (input_just_pressed(ACTION_STRAFE_LEFT) != 0) {
+    if (Input.just_pressed(ACTION_STRAFE_LEFT) != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
-    if (input_just_pressed(ACTION_STRAFE_RIGHT) != 0) {
+    if (Input.just_pressed(ACTION_STRAFE_RIGHT) != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
 }
 
-fn nav_force_key_w(down: i64) {
-    input_force(ACTION_MOVE_FORWARD, down)
+/** `Nav.force_key_w` @param down. */
+fn Nav.force_key_w(down: i64) {
+    Input.force(ACTION_MOVE_FORWARD, down)
     if (down != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
 }
 
 // Apply held move actions through phys_try_move_circle. Always rebinds camera after.
-fn nav_step(s: *Scene, dt: f64) {
+/** `Nav.step` @param s @param dt. */
+fn Nav.step(s: *Scene, dt: f64) {
     if (Nav.ready == 0 || s == null) {
         return
     }
     Nav.step_count = Nav.step_count + 1
     // Play mode only — map mode owns cursor / overlay.
-    if (input_mode() != INPUT_MODE_PLAY) {
-        nav_bind_camera()
+    if (Input.mode_get() != INPUT_MODE_PLAY) {
+        Nav.bind_camera()
         return
     }
     var mx = 0.0
     var my = 0.0
     val step = Nav.speed * dt
-    if (input_down(ACTION_MOVE_FORWARD) != 0) {
+    if (Input.down_get(ACTION_MOVE_FORWARD) != 0) {
         mx = mx + Nav.dir_x * step
         my = my + Nav.dir_y * step
     }
-    if (input_down(ACTION_MOVE_BACK) != 0) {
+    if (Input.down_get(ACTION_MOVE_BACK) != 0) {
         mx = mx - Nav.dir_x * step
         my = my - Nav.dir_y * step
     }
-    if (input_down(ACTION_STRAFE_LEFT) != 0) {
+    if (Input.down_get(ACTION_STRAFE_LEFT) != 0) {
         mx = mx - Nav.plane_x * step
         my = my - Nav.plane_y * step
     }
-    if (input_down(ACTION_STRAFE_RIGHT) != 0) {
+    if (Input.down_get(ACTION_STRAFE_RIGHT) != 0) {
         mx = mx + Nav.plane_x * step
         my = my + Nav.plane_y * step
     }
@@ -284,33 +317,38 @@ fn nav_step(s: *Scene, dt: f64) {
             Nav.wall_hits = Nav.wall_hits + 1
         }
     }
-    nav_bind_camera()
+    Nav.bind_camera()
 }
 
 // Push floor pose + pitch into engine.render3d camera (used by gfx DDA).
-fn nav_bind_camera() {
+/** `Nav.bind_camera`. */
+fn Nav.bind_camera() {
     r3d_bind_camera(Nav.x, Nav.y, Nav.dir_x, Nav.dir_y, Nav.plane_x, Nav.plane_y, Nav.pitch)
     r3d_bind_eye_z(Nav.eye_z)
 }
 
 // Sync floor pose into World Transform3 as (x, height=0, y_floor); yaw unused (0).
-fn nav_sync_world(w: *World, id: i64) {
+/** `Nav.sync_world` @param w @param id. */
+fn Nav.sync_world(w: *World, id: i64) {
     if (w == null) {
         return
     }
     world_set_transform3(w, id, Nav.x, 0.0, Nav.y, 0.0, Nav.pitch)
 }
 
+/** struct `DefaultNav`. */
 struct DefaultNav {
     tag: i64
 }
 
+/** `DefaultNav.on_key` @param scancode @param down. */
 fn *DefaultNav.on_key(scancode: i64, down: i64) {
-    nav_on_key(scancode, down)
+    Nav.on_key(scancode, down)
 }
 
+/** `DefaultNav.step` @param s @param dt. */
 fn *DefaultNav.step(s: *Scene, dt: f64) {
-    nav_step(s, dt)
+    Nav.step(s, dt)
 }
 
 fn nav_default(): DefaultNav {

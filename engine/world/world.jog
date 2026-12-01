@@ -19,6 +19,7 @@ val COMP_VELOCITY2: i64 = 4
 val COMP_HEALTH: i64 = 8
 val COMP_TAG: i64 = 16
 
+/** Entity store + Transform2/3 SoA and archetype tables (offline L4). */
 struct World {
     cap: i64
     live: i64

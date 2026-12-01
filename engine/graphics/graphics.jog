@@ -35,6 +35,7 @@ val GFX_VIEW_3D: i64 = 1
 val GFX_VIEW_2D: i64 = 2
 
 // Package singleton soft FB + present counters + palette (JOG-266 / JOG-268).
+/** object `Gfx`. */
 object Gfx {
     fb: *byte
     fb_w: i64
@@ -60,20 +61,28 @@ object Gfx {
 }
 
 // Present seam: begin/end + 2D/3D draws (iface method indices fixed in JogCompiler).
+/** interface struct `PresentBackend`. */
 interface struct PresentBackend {
+    /** `begin_frame` @param s @param dt. */
     fn begin_frame(s: *Scene, dt: f64)
+    /** `present_2d` @param s @param dt. */
     fn present_2d(s: *Scene, dt: f64)
+    /** `present_3d` @param s @param dt. */
     fn present_3d(s: *Scene, dt: f64)
+    /** `end_frame` @param s @param dt. */
     fn end_frame(s: *Scene, dt: f64)
 }
 
 // Single-entry present that honors gfx_view (stock SoftGraphics → gfx_present).
+/** interface struct `GraphicsBackend`. */
 interface struct GraphicsBackend {
+    /** `present` @param s @param dt. */
     fn present(s: *Scene, dt: f64)
 }
 
 // Alloc ARGB fb + depth; bind soft-mesh checker + r3d depth. Defaults if dims tiny.
-fn gfx_init(fb_w: i64, fb_h: i64): i64 {
+/** `Gfx.init` @param fb_w @param fb_h @return i64. */
+fn Gfx.init(fb_w: i64, fb_h: i64): i64 {
     var w = fb_w
     var h = fb_h
     if (w < 16) {
@@ -116,19 +125,22 @@ fn gfx_init(fb_w: i64, fb_h: i64): i64 {
 }
 
 // Soft-mesh prop half-extent (world units). Call after gfx_init.
-fn gfx_set_cube_half(half: f64) {
+/** `Gfx.set_cube_half` @param half. */
+fn Gfx.set_cube_half(half: f64) {
     Gfx.cube_half = half
     if (Gfx.cube_half < 0.05) {
         Gfx.cube_half = 0.05
     }
 }
 
-fn gfx_cube_half_get(): f64 {
+/** `Gfx.cube_half_get` @return f64. */
+fn Gfx.cube_half_get(): f64 {
     return Gfx.cube_half
 }
 
 // DDA sky/floor/wall palette (ARGB). Call after gfx_init.
-fn gfx_set_palette_3d(clear_argb: i64, floor_argb: i64, wall0_argb: i64, wall1_argb: i64) {
+/** `Gfx.set_palette_3d` @param clear_argb @param floor_argb @param wall0_argb @param wall1_argb. */
+fn Gfx.set_palette_3d(clear_argb: i64, floor_argb: i64, wall0_argb: i64, wall1_argb: i64) {
     Gfx.clear_argb = clear_argb
     Gfx.floor_argb = floor_argb
     Gfx.wall0_argb = wall0_argb
@@ -136,59 +148,72 @@ fn gfx_set_palette_3d(clear_argb: i64, floor_argb: i64, wall0_argb: i64, wall1_a
 }
 
 // Full-frame 2D tile palette + player marker (ARGB). Call after gfx_init.
-fn gfx_set_palette_2d(empty_argb: i64, floor_argb: i64, wall_argb: i64, player_argb: i64) {
+/** `Gfx.set_palette_2d` @param empty_argb @param floor_argb @param wall_argb @param player_argb. */
+fn Gfx.set_palette_2d(empty_argb: i64, floor_argb: i64, wall_argb: i64, player_argb: i64) {
     Gfx.tile_empty_argb = empty_argb
     Gfx.tile_floor_argb = floor_argb
     Gfx.tile_wall_argb = wall_argb
     Gfx.player_argb = player_argb
 }
 
-fn gfx_ok(): i64 {
+/** `Gfx.ok` @return i64. */
+fn Gfx.ok(): i64 {
     return Gfx.ready
 }
 
-fn gfx_fb_ptr(): *byte {
+/** `Gfx.fb_ptr` @return *byte. */
+fn Gfx.fb_ptr(): *byte {
     return Gfx.fb
 }
 
-fn gfx_fb_width(): i64 {
+/** `Gfx.fb_width` @return i64. */
+fn Gfx.fb_width(): i64 {
     return Gfx.fb_w
 }
 
-fn gfx_fb_height(): i64 {
+/** `Gfx.fb_height` @return i64. */
+fn Gfx.fb_height(): i64 {
     return Gfx.fb_h
 }
 
-fn gfx_presents(): i64 {
+/** `Gfx.presents` @return i64. */
+fn Gfx.presents(): i64 {
     return Gfx.present_count
 }
 
-fn gfx_cubes(): i64 {
+/** `Gfx.cubes` @return i64. */
+fn Gfx.cubes(): i64 {
     return Gfx.cubes_drawn
 }
 
-fn gfx_walls(): i64 {
+/** `Gfx.walls` @return i64. */
+fn Gfx.walls(): i64 {
     return Gfx.walls_drawn
 }
 
-fn gfx_dda_columns(): i64 {
+/** `Gfx.dda_columns` @return i64. */
+fn Gfx.dda_columns(): i64 {
     return Gfx.dda_cols
 }
 
-fn gfx_tiles_2d(): i64 {
+/** `Gfx.tiles_2d_get` @return i64. */
+fn Gfx.tiles_2d_get(): i64 {
     return Gfx.tiles_2d
 }
 
-fn gfx_backend_id(): i64 {
+/** `Gfx.backend_id` @return i64. */
+fn Gfx.backend_id(): i64 {
     return Gfx.backend_kind
 }
 
-fn gfx_view_mode(): i64 {
+/** `Gfx.view_mode` @return i64. */
+fn Gfx.view_mode(): i64 {
     return Gfx.view
 }
 
 // Select CPU vs Vulkan-shaped stub (both currently soft-draw via gfx_dispatch).
-fn gfx_set_backend(kind: i64) {
+/** `Gfx.set_backend` @param kind. */
+fn Gfx.set_backend(kind: i64) {
     if (kind == GFX_BACKEND_VULKAN) {
         Gfx.backend_kind = GFX_BACKEND_VULKAN
         r3d_set_present_backend(PRESENT_VULKAN)
@@ -199,7 +224,8 @@ fn gfx_set_backend(kind: i64) {
 }
 
 // GFX_VIEW_2D full-frame tiles vs GFX_VIEW_3D DDA+cubes (default).
-fn gfx_set_view(mode: i64) {
+/** `Gfx.set_view` @param mode. */
+fn Gfx.set_view(mode: i64) {
     if (mode == GFX_VIEW_2D) {
         Gfx.view = GFX_VIEW_2D
         return
@@ -207,7 +233,8 @@ fn gfx_set_view(mode: i64) {
     Gfx.view = GFX_VIEW_3D
 }
 
-fn gfx_reset_stats() {
+/** `Gfx.reset_stats`. */
+fn Gfx.reset_stats() {
     Gfx.present_count = 0
     Gfx.cubes_drawn = 0
     Gfx.walls_drawn = 0
@@ -215,26 +242,29 @@ fn gfx_reset_stats() {
     Gfx.tiles_2d = 0
 }
 
-fn gfx_put_px(x: i64, y: i64, argb: i64) {
+/** `Gfx.put_px` @param x @param y @param argb. */
+fn Gfx.put_px(x: i64, y: i64, argb: i64) {
     if (Gfx.fb == null || x < 0 || y < 0 || x >= Gfx.fb_w || y >= Gfx.fb_h) {
         return
     }
     bytes.write_u32_le(Gfx.fb, (y * Gfx.fb_w + x) * 4, argb)
 }
 
-fn gfx_fill_rect(x: i64, y: i64, w: i64, h: i64, argb: i64) {
+/** `Gfx.fill_rect` @param x @param y @param w @param h @param argb. */
+fn Gfx.fill_rect(x: i64, y: i64, w: i64, h: i64, argb: i64) {
     var yy = y
     while (yy < y + h) {
         var xx = x
         while (xx < x + w) {
-            gfx_put_px(xx, yy, argb)
+            Gfx.put_px(xx, yy, argb)
             xx = xx + 1
         }
         yy = yy + 1
     }
 }
 
-fn gfx_clear_fb(argb: i64) {
+/** `Gfx.clear_fb` @param argb. */
+fn Gfx.clear_fb(argb: i64) {
     if (Gfx.fb == null) {
         return
     }
@@ -246,7 +276,8 @@ fn gfx_clear_fb(argb: i64) {
     }
 }
 
-fn gfx_clear_depth() {
+/** `Gfx.clear_depth`. */
+fn Gfx.clear_depth() {
     if (Gfx.depth == null) {
         return
     }
@@ -264,40 +295,47 @@ fn gfx_cell_coord(v: f64): i64 {
     return v as i64
 }
 
-fn gfx_cam_dir_x(): f64 {
+/** `Gfx.cam_dir_x` @return f64. */
+fn Gfx.cam_dir_x(): f64 {
     return r3d_cam_dir_x_get()
 }
 
-fn gfx_cam_dir_y(): f64 {
+/** `Gfx.cam_dir_y` @return f64. */
+fn Gfx.cam_dir_y(): f64 {
     return r3d_cam_dir_y_get()
 }
 
-fn gfx_cam_plane_x(): f64 {
+/** `Gfx.cam_plane_x` @return f64. */
+fn Gfx.cam_plane_x(): f64 {
     return r3d_cam_plane_x_get()
 }
 
-fn gfx_cam_plane_y(): f64 {
+/** `Gfx.cam_plane_y` @return f64. */
+fn Gfx.cam_plane_y(): f64 {
     return r3d_cam_plane_y_get()
 }
 
-fn gfx_cam_pitch(): f64 {
+/** `Gfx.cam_pitch` @return f64. */
+fn Gfx.cam_pitch(): f64 {
     return r3d_cam_pitch_get()
 }
 
 // Column DDA against level_solid using bound r3d camera (pitch shifts horizon).
-fn gfx_dda_walls(s: *Scene) {
+/** `Gfx.dda_walls` @param s. */
+fn Gfx.dda_walls(s: *Scene) {
     if (s == null || scene_ok(s) == 0 || Gfx.fb == null) {
         return
     }
-    gfx_dda_walls_cam(s, r3d_cam_x(), r3d_cam_y())
+    Gfx.dda_walls_cam(s, r3d_cam_x(), r3d_cam_y())
 }
 
-fn gfx_dda_walls_cam(s: *Scene, cam_x: f64, cam_y: f64) {
-    val dir_x = gfx_cam_dir_x()
-    val dir_y = gfx_cam_dir_y()
-    val plx = gfx_cam_plane_x()
-    val ply = gfx_cam_plane_y()
-    val pitch = gfx_cam_pitch()
+/** `Gfx.dda_walls_cam` @param s @param cam_x @param cam_y. */
+fn Gfx.dda_walls_cam(s: *Scene, cam_x: f64, cam_y: f64) {
+    val dir_x = Gfx.cam_dir_x()
+    val dir_y = Gfx.cam_dir_y()
+    val plx = Gfx.cam_plane_x()
+    val ply = Gfx.cam_plane_y()
+    val pitch = Gfx.cam_pitch()
     val fb_w = Gfx.fb_w
     val fb_h = Gfx.fb_h
     val fb_wf = fb_w as f64
@@ -390,7 +428,7 @@ fn gfx_dda_walls_cam(s: *Scene, cam_x: f64, cam_y: f64) {
                     pix = wall_argb
                 }
             }
-            gfx_put_px(x, y, pix)
+            Gfx.put_px(x, y, pix)
             y = y + 1
         }
         r3d_depth_put_col(x, r3d_depth_from_dist(dist))
@@ -401,7 +439,8 @@ fn gfx_dda_walls_cam(s: *Scene, cam_x: f64, cam_y: f64) {
     Gfx.walls_drawn = Gfx.walls_drawn + cols
 }
 
-fn gfx_draw_scene_cubes(s: *Scene) {
+/** `Gfx.draw_scene_cubes` @param s. */
+fn Gfx.draw_scene_cubes(s: *Scene) {
     if (s == null) {
         return
     }
@@ -416,7 +455,8 @@ fn gfx_draw_scene_cubes(s: *Scene) {
     Gfx.cubes_drawn = Gfx.cubes_drawn + n
 }
 
-fn gfx_draw_tiles_2d(s: *Scene) {
+/** `Gfx.draw_tiles_2d` @param s. */
+fn Gfx.draw_tiles_2d(s: *Scene) {
     if (s == null || scene_ok(s) == 0 || Gfx.fb == null) {
         return
     }
@@ -433,7 +473,7 @@ fn gfx_draw_tiles_2d(s: *Scene) {
     if (cell_h < 1) {
         cell_h = 1
     }
-    gfx_clear_fb(Gfx.tile_empty_argb)
+    Gfx.clear_fb(Gfx.tile_empty_argb)
     var drawn: i64 = 0
     var ty: i64 = 0
     while (ty < mh) {
@@ -447,7 +487,7 @@ fn gfx_draw_tiles_2d(s: *Scene) {
             if (tid == LEVEL_TILE_WALL) {
                 argb = Gfx.tile_wall_argb
             }
-            gfx_fill_rect(tx * cell_w, ty * cell_h, cell_w, cell_h, argb)
+            Gfx.fill_rect(tx * cell_w, ty * cell_h, cell_w, cell_h, argb)
             drawn = drawn + 1
             tx = tx + 1
         }
@@ -456,66 +496,78 @@ fn gfx_draw_tiles_2d(s: *Scene) {
     val px = (r3d_cam_x() as i64)
     val py = (r3d_cam_y() as i64)
     if (px >= 0 && py >= 0 && px < mw && py < mh) {
-        gfx_fill_rect(px * cell_w + cell_w / 4, py * cell_h + cell_h / 4, cell_w / 2, cell_h / 2, Gfx.player_argb)
+        Gfx.fill_rect(px * cell_w + cell_w / 4, py * cell_h + cell_h / 4, cell_w / 2, cell_h / 2, Gfx.player_argb)
     }
     Gfx.tiles_2d = Gfx.tiles_2d + drawn
 }
 
 // Free helpers mirror PresentBackend begin/end for non-iface call sites.
-fn gfx_begin_frame(s: *Scene, dt: f64) {
-    gfx_clear_depth()
+/** `Gfx.begin_frame` @param s @param dt. */
+fn Gfx.begin_frame(s: *Scene, dt: f64) {
+    Gfx.clear_depth()
 }
 
-fn gfx_end_frame(s: *Scene, dt: f64) {
+/** `Gfx.end_frame` @param s @param dt. */
+fn Gfx.end_frame(s: *Scene, dt: f64) {
     Gfx.present_count = Gfx.present_count + 1
 }
 
+/** struct `CpuPresent`. */
 struct CpuPresent {
     tag: i64
 }
 
+/** `CpuPresent.begin_frame` @param s @param dt. */
 fn *CpuPresent.begin_frame(s: *Scene, dt: f64) {
-    gfx_begin_frame(s, dt)
+    Gfx.begin_frame(s, dt)
 }
 
+/** `CpuPresent.present_2d` @param s @param dt. */
 fn *CpuPresent.present_2d(s: *Scene, dt: f64) {
-    gfx_draw_tiles_2d(s)
+    Gfx.draw_tiles_2d(s)
 }
 
+/** `CpuPresent.present_3d` @param s @param dt. */
 fn *CpuPresent.present_3d(s: *Scene, dt: f64) {
-    gfx_clear_depth()
-    gfx_dda_walls(s)
-    gfx_draw_scene_cubes(s)
+    Gfx.clear_depth()
+    Gfx.dda_walls(s)
+    Gfx.draw_scene_cubes(s)
 }
 
+/** `CpuPresent.end_frame` @param s @param dt. */
 fn *CpuPresent.end_frame(s: *Scene, dt: f64) {
-    gfx_end_frame(s, dt)
+    Gfx.end_frame(s, dt)
 }
 
 fn gfx_cpu_present(): CpuPresent {
     return CpuPresent(tag: 0)
 }
 
+/** struct `VulkanPresent`. */
 struct VulkanPresent {
     tag: i64
 }
 
+/** `VulkanPresent.begin_frame` @param s @param dt. */
 fn *VulkanPresent.begin_frame(s: *Scene, dt: f64) {
-    gfx_begin_frame(s, dt)
+    Gfx.begin_frame(s, dt)
 }
 
+/** `VulkanPresent.present_2d` @param s @param dt. */
 fn *VulkanPresent.present_2d(s: *Scene, dt: f64) {
-    gfx_draw_tiles_2d(s)
+    Gfx.draw_tiles_2d(s)
 }
 
+/** `VulkanPresent.present_3d` @param s @param dt. */
 fn *VulkanPresent.present_3d(s: *Scene, dt: f64) {
-    gfx_clear_depth()
-    gfx_dda_walls(s)
-    gfx_draw_scene_cubes(s)
+    Gfx.clear_depth()
+    Gfx.dda_walls(s)
+    Gfx.draw_scene_cubes(s)
 }
 
+/** `VulkanPresent.end_frame` @param s @param dt. */
 fn *VulkanPresent.end_frame(s: *Scene, dt: f64) {
-    gfx_end_frame(s, dt)
+    Gfx.end_frame(s, dt)
 }
 
 fn gfx_vulkan_present(): VulkanPresent {
@@ -523,34 +575,38 @@ fn gfx_vulkan_present(): VulkanPresent {
 }
 
 // View-dispatch without iface cast (preferred hot path for hybrid_demo).
-fn gfx_dispatch_present(s: *Scene, dt: f64) {
+/** `Gfx.dispatch_present` @param s @param dt. */
+fn Gfx.dispatch_present(s: *Scene, dt: f64) {
     if (Gfx.view == GFX_VIEW_2D) {
-        gfx_draw_tiles_2d(s)
+        Gfx.draw_tiles_2d(s)
     } else {
-        gfx_clear_depth()
-        gfx_dda_walls(s)
-        gfx_draw_scene_cubes(s)
+        Gfx.clear_depth()
+        Gfx.dda_walls(s)
+        Gfx.draw_scene_cubes(s)
     }
     Gfx.present_count = Gfx.present_count + 1
 }
 
 // Gated by SCENE_HOOK_GRAPHICS; then gfx_dispatch_present.
-fn gfx_present(s: *Scene, dt: f64) {
+/** `Gfx.present` @param s @param dt. */
+fn Gfx.present(s: *Scene, dt: f64) {
     if (Gfx.ready == 0 || s == null) {
         return
     }
     if (scene_has_hook(s, SCENE_HOOK_GRAPHICS) == 0) {
         return
     }
-    gfx_dispatch_present(s, dt)
+    Gfx.dispatch_present(s, dt)
 }
 
+/** struct `SoftGraphics`. */
 struct SoftGraphics {
     tag: i64
 }
 
+/** `SoftGraphics.present` @param s @param dt. */
 fn *SoftGraphics.present(s: *Scene, dt: f64) {
-    gfx_present(s, dt)
+    Gfx.present(s, dt)
 }
 
 fn gfx_default(): SoftGraphics {

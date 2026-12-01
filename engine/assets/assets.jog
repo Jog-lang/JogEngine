@@ -7,7 +7,7 @@
 // Legacy assets_request_ppm keeps a one-in-flight async path for streaming smoke.
 //
 // Offline Later L2 (debug): content-stamp hot-reload for live RAW/PPM handles.
-// assets_debug_hot_reload(1) + assets_hot_reload_poll scans loose content under
+// Assets.debug_hot_reload(1) + assets_hot_reload_poll scans loose content under
 // the content root; assets_debug_bump_mtime simulates a stamp change. Reload
 // keeps the handle, bumps gen, and cancels in-flight IO when the path matches.
 
@@ -31,6 +31,7 @@ val ASSET_RAW_CAP: i64 = 65536
 val ASSET_PATH_STORE: i64 = 256
 
 // One in-flight request singleton (streaming / Phase 4).
+/** One in-flight async PPM request (streaming). */
 object AssetReq {
     status: i64
     slot: i64
@@ -43,6 +44,7 @@ object AssetReq {
 }
 
 // Multi-handle registry SoA (JOG offline M2 + L2 stamps).
+/** Multi-handle asset registry SoA (raw/PPM) with optional debug hot-reload. */
 object Assets {
     ready: i64
     cap: i64
@@ -82,19 +84,23 @@ fn assets_peek_ptr(p: *byte, i: i64): *byte {
     return assets_peek64(p, i) as *byte
 }
 
-fn assets_ok(): i64 {
+/** `Assets.ok` @return i64. */
+fn Assets.ok(): i64 {
     return Assets.ready
 }
 
-fn assets_cap(): i64 {
+/** `Assets.capacity` @return i64. */
+fn Assets.capacity(): i64 {
     return Assets.cap
 }
 
-fn assets_live_count(): i64 {
+/** `Assets.live_count` @return i64. */
+fn Assets.live_count(): i64 {
     return Assets.live
 }
 
-fn assets_init(cap: i64): i64 {
+/** `Assets.init` @param cap @return i64. */
+fn Assets.init(cap: i64): i64 {
     var c = cap
     if (c <= 0) {
         c = ASSET_DEFAULT_CAP
@@ -174,7 +180,8 @@ fn assets_alloc_slot(): i64 {
     return 0 - 1
 }
 
-fn assets_alive(h: i64): i64 {
+/** `Assets.alive` @param h @return i64. */
+fn Assets.alive(h: i64): i64 {
     if (Assets.ready == 0 || h < 0 || h >= Assets.cap) {
         return 0
     }
@@ -185,63 +192,72 @@ fn assets_alive(h: i64): i64 {
     return 1
 }
 
-fn assets_status_of(h: i64): i64 {
-    if (assets_alive(h) == 0) {
+/** `Assets.status_of` @param h @return i64. */
+fn Assets.status_of(h: i64): i64 {
+    if (Assets.alive(h) == 0) {
         return ASSET_IDLE
     }
     return assets_peek64(Assets.status, h)
 }
 
-fn assets_gen_of(h: i64): i64 {
+/** `Assets.gen_of` @param h @return i64. */
+fn Assets.gen_of(h: i64): i64 {
     if (Assets.ready == 0 || h < 0 || h >= Assets.cap) {
         return 0
     }
     return assets_peek64(Assets.gen, h)
 }
 
-fn assets_kind_of(h: i64): i64 {
-    if (assets_alive(h) == 0) {
+/** `Assets.kind_of` @param h @return i64. */
+fn Assets.kind_of(h: i64): i64 {
+    if (Assets.alive(h) == 0) {
         return ASSET_KIND_NONE
     }
     return assets_peek64(Assets.kind, h)
 }
 
-fn assets_nbytes_of(h: i64): i64 {
-    if (assets_alive(h) == 0) {
+/** `Assets.nbytes_of` @param h @return i64. */
+fn Assets.nbytes_of(h: i64): i64 {
+    if (Assets.alive(h) == 0) {
         return 0
     }
     return assets_peek64(Assets.nbytes, h)
 }
 
-fn assets_width_of(h: i64): i64 {
-    if (assets_alive(h) == 0) {
+/** `Assets.width_of` @param h @return i64. */
+fn Assets.width_of(h: i64): i64 {
+    if (Assets.alive(h) == 0) {
         return 0
     }
     return assets_peek64(Assets.width, h)
 }
 
-fn assets_height_of(h: i64): i64 {
-    if (assets_alive(h) == 0) {
+/** `Assets.height_of` @param h @return i64. */
+fn Assets.height_of(h: i64): i64 {
+    if (Assets.alive(h) == 0) {
         return 0
     }
     return assets_peek64(Assets.height, h)
 }
 
-fn assets_data_of(h: i64): *byte {
-    if (assets_alive(h) == 0) {
+/** `Assets.data_of` @param h @return *byte. */
+fn Assets.data_of(h: i64): *byte {
+    if (Assets.alive(h) == 0) {
         return null
     }
     return assets_peek_ptr(Assets.data, h)
 }
 
-fn assets_path_of(h: i64): *byte {
-    if (assets_alive(h) == 0) {
+/** `Assets.path_of` @param h @return *byte. */
+fn Assets.path_of(h: i64): *byte {
+    if (Assets.alive(h) == 0) {
         return null
     }
     return assets_path_slot(h)
 }
 
-fn assets_release(h: i64) {
+/** `Assets.release` @param h. */
+fn Assets.release(h: i64) {
     if (Assets.ready == 0 || h < 0 || h >= Assets.cap) {
         return
     }
@@ -267,8 +283,9 @@ fn assets_release(h: i64) {
     }
 }
 
-fn assets_mtime_of(h: i64): i64 {
-    if (assets_alive(h) == 0) {
+/** `Assets.mtime_of` @param h @return i64. */
+fn Assets.mtime_of(h: i64): i64 {
+    if (Assets.alive(h) == 0) {
         return 0
     }
     return assets_peek64(Assets.mtime, h)
@@ -291,10 +308,10 @@ fn assets_content_stamp(rel: *byte): i64 {
     if (rel == null || rel[0] == 0 || Assets.scratch == null || Assets.scratch_cap < 1) {
         return 0 - 1
     }
-    if (fs_ok() == 0) {
+    if (Fs.ok() == 0) {
         return 0 - 1
     }
-    val n = fs_open_content(rel, Assets.scratch, Assets.scratch_cap)
+    val n = Fs.open_content(rel, Assets.scratch, Assets.scratch_cap)
     if (n < 1) {
         return 0 - 1
     }
@@ -327,7 +344,8 @@ fn assets_cstr_eq(a: *byte, b: *byte): i64 {
 }
 
 // Debug-only gate for assets_hot_reload_poll (release leaves this at 0).
-fn assets_debug_hot_reload(on: i64) {
+/** `Assets.debug_hot_reload` @param on. */
+fn Assets.debug_hot_reload(on: i64) {
     if (on != 0) {
         Assets.hot_reload = 1
     } else {
@@ -335,13 +353,15 @@ fn assets_debug_hot_reload(on: i64) {
     }
 }
 
-fn assets_debug_hot_reload_on(): i64 {
+/** `Assets.debug_hot_reload_on` @return i64. */
+fn Assets.debug_hot_reload_on(): i64 {
     return Assets.hot_reload
 }
 
 // Simulate an mtime/stamp bump so the next poll reloads without rewriting the file.
-fn assets_debug_bump_mtime(h: i64): i64 {
-    if (assets_alive(h) == 0) {
+/** `Assets.debug_bump_mtime` @param h @return i64. */
+fn Assets.debug_bump_mtime(h: i64): i64 {
+    if (Assets.alive(h) == 0) {
         return 0
     }
     assets_poke64(Assets.mtime, h, 0)
@@ -354,13 +374,14 @@ fn assets_cancel_if_path(rel: *byte) {
         return
     }
     if (rel == null || AssetReq.path == null || assets_cstr_eq(AssetReq.path, rel) != 0) {
-        assets_cancel_pending()
+        AssetReq.cancel_pending()
     }
 }
 
 // Reload one live RAW/PPM handle in place (same slot). Bumps gen; refreshes stamp.
-fn assets_reload(h: i64): i64 {
-    if (assets_alive(h) == 0) {
+/** `Assets.reload` @param h @return i64. */
+fn Assets.reload(h: i64): i64 {
+    if (Assets.alive(h) == 0) {
         return 0
     }
     val kind = assets_peek64(Assets.kind, h)
@@ -370,7 +391,7 @@ fn assets_reload(h: i64): i64 {
     }
     assets_cancel_if_path(rel)
     if (kind == ASSET_KIND_RAW) {
-        val n = assets_read_content(rel, Assets.scratch, Assets.scratch_cap)
+        val n = Assets.read_content(rel, Assets.scratch, Assets.scratch_cap)
         if (n < 1) {
             return 0
         }
@@ -394,7 +415,7 @@ fn assets_reload(h: i64): i64 {
         return 1
     }
     if (kind == ASSET_KIND_PPM) {
-        val raw_n = assets_read_content(rel, Assets.scratch, Assets.scratch_cap)
+        val raw_n = Assets.read_content(rel, Assets.scratch, Assets.scratch_cap)
         if (raw_n < 8) {
             return 0
         }
@@ -438,7 +459,8 @@ fn assets_reload(h: i64): i64 {
 }
 
 // Debug poll: reload live handles whose loose content stamp changed. Returns reload count.
-fn assets_hot_reload_poll(): i64 {
+/** `Assets.hot_reload_poll` @return i64. */
+fn Assets.hot_reload_poll(): i64 {
     if (Assets.hot_reload == 0) {
         return 0
     }
@@ -453,7 +475,7 @@ fn assets_hot_reload_poll(): i64 {
                     val now = assets_content_stamp(rel)
                     val was = assets_peek64(Assets.mtime, i)
                     if (now != was) {
-                        if (assets_reload(i) != 0) {
+                        if (Assets.reload(i) != 0) {
                             n = n + 1
                         }
                     }
@@ -462,14 +484,15 @@ fn assets_hot_reload_poll(): i64 {
             i = i + 1
         }
     }
-    n = n + mesh_hot_reload_poll()
+    n = n + Mesh.hot_reload_poll()
     return n
 }
 
 // Sync: load relative content path as raw bytes into a new handle. Returns handle or -1.
-fn assets_load_raw(rel: *byte): i64 {
+/** `Assets.load_raw` @param rel @return i64. */
+fn Assets.load_raw(rel: *byte): i64 {
     if (Assets.ready == 0) {
-        if (assets_init(ASSET_DEFAULT_CAP) == 0) {
+        if (Assets.init(ASSET_DEFAULT_CAP) == 0) {
             return 0 - 1
         }
     }
@@ -480,7 +503,7 @@ fn assets_load_raw(rel: *byte): i64 {
     if (slot < 0) {
         return 0 - 1
     }
-    val n = assets_read_content(rel, Assets.scratch, Assets.scratch_cap)
+    val n = Assets.read_content(rel, Assets.scratch, Assets.scratch_cap)
     if (n < 1) {
         return 0 - 1
     }
@@ -508,9 +531,10 @@ fn assets_load_raw(rel: *byte): i64 {
 }
 
 // Sync: load PPM under content/pack into ARGB pixels. Returns handle or -1.
-fn assets_load_ppm(rel: *byte): i64 {
+/** `Assets.load_ppm` @param rel @return i64. */
+fn Assets.load_ppm(rel: *byte): i64 {
     if (Assets.ready == 0) {
-        if (assets_init(ASSET_DEFAULT_CAP) == 0) {
+        if (Assets.init(ASSET_DEFAULT_CAP) == 0) {
             return 0 - 1
         }
     }
@@ -521,7 +545,7 @@ fn assets_load_ppm(rel: *byte): i64 {
     if (slot < 0) {
         return 0 - 1
     }
-    val raw_n = assets_read_content(rel, Assets.scratch, Assets.scratch_cap)
+    val raw_n = Assets.read_content(rel, Assets.scratch, Assets.scratch_cap)
     if (raw_n < 8) {
         return 0 - 1
     }
@@ -566,11 +590,13 @@ fn assets_load_ppm(rel: *byte): i64 {
     return slot
 }
 
-fn assets_status(): i64 {
+/** `AssetReq.async_status` @return i64. */
+fn AssetReq.async_status(): i64 {
     return AssetReq.status
 }
 
-fn assets_cancel_pending() {
+/** `AssetReq.cancel_pending`. */
+fn AssetReq.cancel_pending() {
     jobs_bump_io_generation()
     if (AssetReq.status == ASSET_PENDING) {
         AssetReq.status = ASSET_STALE
@@ -587,9 +613,9 @@ fn assets_io_worker(arg: *byte) {
         // Prefer content-root / pack when registry scratch + fs are ready and
         // path looks relative (no leading '/' / Windows drive). Else filesystem.
         var used_content: i64 = 0
-        if (Assets.ready != 0 && Assets.scratch != null && fs_ok() != 0) {
+        if (Assets.ready != 0 && Assets.scratch != null && Fs.ok() != 0) {
             if (path[0] != 47 && !(path[0] != 0 && path[1] == 58)) {
-                val raw_n = assets_read_content(path, Assets.scratch, Assets.scratch_cap)
+                val raw_n = Assets.read_content(path, Assets.scratch, Assets.scratch_cap)
                 if (raw_n >= 8) {
                     rc = tex_decode_ppm(Assets.scratch, raw_n, out, cap)
                     used_content = 1
@@ -615,7 +641,8 @@ fn assets_io_worker(arg: *byte) {
 }
 
 // Kick an async PPM decode on the IO Dispatcher. Returns 1 if started, 0 if busy.
-fn assets_request_ppm(slot: i64, path: *byte, out: *byte, out_cap: i64): i64 {
+/** `AssetReq.request_ppm` @param slot @param path @param out @param out_cap @return i64. */
+fn AssetReq.request_ppm(slot: i64, path: *byte, out: *byte, out_cap: i64): i64 {
     if (AssetReq.status == ASSET_PENDING) {
         return 0
     }
@@ -641,7 +668,8 @@ fn assets_request_ppm(slot: i64, path: *byte, out: *byte, out_cap: i64): i64 {
 }
 
 // After jobs_drain: push MSG_ASSET for completed (or stale/error) requests.
-fn assets_poll(): i64 {
+/** `AssetReq.poll` @return i64. */
+fn AssetReq.poll(): i64 {
     if (AssetReq.status == ASSET_PENDING || AssetReq.status == ASSET_IDLE) {
         return 0
     }

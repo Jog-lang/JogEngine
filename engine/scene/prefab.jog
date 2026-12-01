@@ -24,6 +24,7 @@ val PREFAB_FLAG_NONE: i64 = 0
 // Sidecar for the last instantiate (cube range + entity ids).
 val PREFAB_INST_ENT_CAP: i64 = 64
 
+/** object `PrefabInst`. */
 object PrefabInst {
     cube0: i64
     cubes: i64
@@ -32,7 +33,8 @@ object PrefabInst {
     ent_ids: *byte
 }
 
-fn prefab_inst_ensure(): i64 {
+/** `PrefabInst.ensure` @return i64. */
+fn PrefabInst.ensure(): i64 {
     if (PrefabInst.ent_ids == null) {
         PrefabInst.ent_ids = alloc(PREFAB_INST_ENT_CAP * 8)
         if (PrefabInst.ent_ids == null) {
@@ -42,30 +44,36 @@ fn prefab_inst_ensure(): i64 {
     return 1
 }
 
-fn prefab_inst_reset() {
+/** `PrefabInst.reset`. */
+fn PrefabInst.reset() {
     PrefabInst.cube0 = 0 - 1
     PrefabInst.cubes = 0
     PrefabInst.ent0 = 0 - 1
     PrefabInst.ents = 0
 }
 
-fn prefab_last_cube0(): i64 {
+/** `PrefabInst.last_cube0` @return i64. */
+fn PrefabInst.last_cube0(): i64 {
     return PrefabInst.cube0
 }
 
-fn prefab_last_cubes(): i64 {
+/** `PrefabInst.last_cubes` @return i64. */
+fn PrefabInst.last_cubes(): i64 {
     return PrefabInst.cubes
 }
 
-fn prefab_last_ent0(): i64 {
+/** `PrefabInst.last_ent0` @return i64. */
+fn PrefabInst.last_ent0(): i64 {
     return PrefabInst.ent0
 }
 
-fn prefab_last_ents(): i64 {
+/** `PrefabInst.last_ents` @return i64. */
+fn PrefabInst.last_ents(): i64 {
     return PrefabInst.ents
 }
 
-fn prefab_last_entity(i: i64): i64 {
+/** `PrefabInst.last_entity` @param i @return i64. */
+fn PrefabInst.last_entity(i: i64): i64 {
     if (i < 0 || i >= PrefabInst.ents || PrefabInst.ent_ids == null) {
         return 0 - 1
     }
@@ -237,8 +245,9 @@ fn prefab_prop_kind(data: *byte, nbytes: i64, i: i64): i64 {
 }
 
 // Append prefab props into scene at origin. Returns cubes added, or -1.
-fn prefab_instantiate(s: *Scene, data: *byte, nbytes: i64, ox: f64, oy: f64, oz: f64): i64 {
-    prefab_inst_reset()
+/** `PrefabInst.instantiate` @param s @param data @param nbytes @param ox @param oy @param oz @return i64. */
+fn PrefabInst.instantiate(s: *Scene, data: *byte, nbytes: i64, ox: f64, oy: f64, oz: f64): i64 {
+    PrefabInst.reset()
     if (scene_ok(s) == 0 || prefab_valid(data, nbytes) == 0) {
         return 0 - 1
     }
@@ -270,12 +279,13 @@ fn prefab_instantiate(s: *Scene, data: *byte, nbytes: i64, ox: f64, oy: f64, oz:
 
 // Instantiate into scene + create World entities (Transform3). Returns first entity id, or -1.
 // Entity ids recorded in PrefabInst (local prop index → world id).
-fn prefab_instantiate_world(s: *Scene, w: *World, data: *byte, nbytes: i64, ox: f64, oy: f64, oz: f64): i64 {
-    prefab_inst_reset()
-    if (w == null || prefab_inst_ensure() == 0) {
+/** `PrefabInst.instantiate_world` @param s @param w @param data @param nbytes @param ox @param oy @param oz @return i64. */
+fn PrefabInst.instantiate_world(s: *Scene, w: *World, data: *byte, nbytes: i64, ox: f64, oy: f64, oz: f64): i64 {
+    PrefabInst.reset()
+    if (w == null || PrefabInst.ensure() == 0) {
         return 0 - 1
     }
-    val added = prefab_instantiate(s, data, nbytes, ox, oy, oz)
+    val added = PrefabInst.instantiate(s, data, nbytes, ox, oy, oz)
     if (added < 0) {
         return 0 - 1
     }
@@ -308,7 +318,8 @@ fn prefab_instantiate_world(s: *Scene, w: *World, data: *byte, nbytes: i64, ox: 
 }
 
 // Destroy World entities recorded by the last prefab_instantiate_world.
-fn prefab_destroy_last_entities(w: *World) {
+/** `PrefabInst.destroy_last_entities` @param w. */
+fn PrefabInst.destroy_last_entities(w: *World) {
     if (w == null || PrefabInst.ent_ids == null) {
         PrefabInst.ent0 = 0 - 1
         PrefabInst.ents = 0

@@ -243,7 +243,7 @@ fn r3d_mesh_draw_indexed(pixels: *byte, fb_w: i64, fb_h: i64, max_dist: f64) {
     r3d_softmesh_fb_h = fb_h
     r3d_mesh_drawn = 0
     r3d_mesh_culled = 0
-    val n = mesh_tri_count()
+    val n = Mesh.tri_count()
     var t: i64 = 0
     while (t < n) {
         val ia = mesh_get_i0(t)

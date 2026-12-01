@@ -3,7 +3,7 @@
 //
 // Content root: game data (maps, cooked assets). Relative loads resolve under
 // the root the demo/game set via fs_set_content_root.
-// User root: writable saves/settings. fs_ensure_user_root(app) picks
+// User root: writable saves/settings. Fs.ensure_user_root(app) picks
 // $XDG_DATA_HOME/<app> or $HOME/.local/share/<app> (mkdir -p) unless overridden.
 //
 // Paths are NUL-terminated *byte buffers (same shape as engine.assets tex_*).
@@ -26,6 +26,7 @@ extern {
 val FS_PATH_CAP: i64 = 4096
 val FS_MKDIR_MODE: c.unsigned_int = 493
 
+/** Content root + user data roots (res:// vs user:// style without URLs). */
 object Fs {
     ready: i64
     content: *byte
@@ -36,27 +37,33 @@ object Fs {
     scratch: *byte
 }
 
-fn fs_ok(): i64 {
+/** `Fs.ok` @return i64. */
+fn Fs.ok(): i64 {
     return Fs.ready
 }
 
-fn fs_content_root(): *byte {
+/** `Fs.content_root` @return *byte. */
+fn Fs.content_root(): *byte {
     return Fs.content
 }
 
-fn fs_user_root(): *byte {
+/** `Fs.user_root` @return *byte. */
+fn Fs.user_root(): *byte {
     return Fs.user
 }
 
-fn fs_content_root_len(): i64 {
+/** `Fs.content_root_len` @return i64. */
+fn Fs.content_root_len(): i64 {
     return Fs.content_len
 }
 
-fn fs_user_root_len(): i64 {
+/** `Fs.user_root_len` @return i64. */
+fn Fs.user_root_len(): i64 {
     return Fs.user_len
 }
 
-fn fs_init(): i64 {
+/** `Fs.init` @return i64. */
+fn Fs.init(): i64 {
     if (Fs.content == null) {
         Fs.content = alloc(FS_PATH_CAP)
         if (Fs.content == null) {
@@ -166,9 +173,10 @@ fn fs_join_into(out: *byte, cap: i64, left: *byte, right: *byte): i64 {
     return i
 }
 
-fn fs_set_content_root(path: *byte): i64 {
+/** `Fs.set_content_root` @param path @return i64. */
+fn Fs.set_content_root(path: *byte): i64 {
     if (Fs.ready == 0) {
-        if (fs_init() == 0) {
+        if (Fs.init() == 0) {
             return 0
         }
     }
@@ -183,9 +191,10 @@ fn fs_set_content_root(path: *byte): i64 {
     return 1
 }
 
-fn fs_set_user_root(path: *byte): i64 {
+/** `Fs.set_user_root` @param path @return i64. */
+fn Fs.set_user_root(path: *byte): i64 {
     if (Fs.ready == 0) {
-        if (fs_init() == 0) {
+        if (Fs.init() == 0) {
             return 0
         }
     }
@@ -201,7 +210,8 @@ fn fs_set_user_root(path: *byte): i64 {
 }
 
 // Resolve rel under content root into out. Returns length excl NUL, or -1.
-fn fs_content_path(rel: *byte, out: *byte, out_cap: i64): i64 {
+/** `Fs.content_path` @param rel @param out @param out_cap @return i64. */
+fn Fs.content_path(rel: *byte, out: *byte, out_cap: i64): i64 {
     if (Fs.ready == 0 || Fs.content_len < 1 || rel == null || out == null) {
         return 0 - 1
     }
@@ -209,7 +219,8 @@ fn fs_content_path(rel: *byte, out: *byte, out_cap: i64): i64 {
 }
 
 // Resolve rel under user root into out. Returns length excl NUL, or -1.
-fn fs_user_path(rel: *byte, out: *byte, out_cap: i64): i64 {
+/** `Fs.user_path` @param rel @param out @param out_cap @return i64. */
+fn Fs.user_path(rel: *byte, out: *byte, out_cap: i64): i64 {
     if (Fs.ready == 0 || Fs.user_len < 1 || rel == null || out == null) {
         return 0 - 1
     }
@@ -217,14 +228,15 @@ fn fs_user_path(rel: *byte, out: *byte, out_cap: i64): i64 {
 }
 
 // Read up to cap bytes from content-root/rel into dest. Returns nbytes, or -1.
-fn fs_open_content(rel: *byte, dest: *byte, cap: i64): i64 {
+/** `Fs.open_content` @param rel @param dest @param cap @return i64. */
+fn Fs.open_content(rel: *byte, dest: *byte, cap: i64): i64 {
     if (dest == null || cap <= 0 || rel == null) {
         return 0 - 1
     }
     if (Fs.scratch == null) {
         return 0 - 1
     }
-    val n = fs_content_path(rel, Fs.scratch, FS_PATH_CAP)
+    val n = Fs.content_path(rel, Fs.scratch, FS_PATH_CAP)
     if (n < 0) {
         return 0 - 1
     }
@@ -236,14 +248,15 @@ fn fs_open_content(rel: *byte, dest: *byte, cap: i64): i64 {
 }
 
 // Read up to cap bytes from user-root/rel into dest. Returns nbytes, or -1.
-fn fs_open_user(rel: *byte, dest: *byte, cap: i64): i64 {
+/** `Fs.open_user` @param rel @param dest @param cap @return i64. */
+fn Fs.open_user(rel: *byte, dest: *byte, cap: i64): i64 {
     if (dest == null || cap <= 0 || rel == null) {
         return 0 - 1
     }
     if (Fs.scratch == null) {
         return 0 - 1
     }
-    val n = fs_user_path(rel, Fs.scratch, FS_PATH_CAP)
+    val n = Fs.user_path(rel, Fs.scratch, FS_PATH_CAP)
     if (n < 0) {
         return 0 - 1
     }
@@ -255,14 +268,15 @@ fn fs_open_user(rel: *byte, dest: *byte, cap: i64): i64 {
 }
 
 // Create/replace user-root/rel with nbytes from data. Returns 1 on ok, 0 on fail.
-fn fs_write_user(rel: *byte, data: *byte, nbytes: i64): i64 {
+/** `Fs.write_user` @param rel @param data @param nbytes @return i64. */
+fn Fs.write_user(rel: *byte, data: *byte, nbytes: i64): i64 {
     if (rel == null || data == null || nbytes < 0) {
         return 0
     }
     if (Fs.scratch == null) {
         return 0
     }
-    val n = fs_user_path(rel, Fs.scratch, FS_PATH_CAP)
+    val n = Fs.user_path(rel, Fs.scratch, FS_PATH_CAP)
     if (n < 0) {
         return 0
     }
@@ -290,11 +304,12 @@ fn fs_path_exists_cstr(path: *byte): i64 {
 }
 
 // True when content-root/rel exists and is reachable.
-fn fs_content_exists(rel: *byte): i64 {
+/** `Fs.content_exists` @param rel @return i64. */
+fn Fs.content_exists(rel: *byte): i64 {
     if (Fs.scratch == null || rel == null) {
         return 0
     }
-    val n = fs_content_path(rel, Fs.scratch, FS_PATH_CAP)
+    val n = Fs.content_path(rel, Fs.scratch, FS_PATH_CAP)
     if (n < 0) {
         return 0
     }
@@ -302,11 +317,12 @@ fn fs_content_exists(rel: *byte): i64 {
 }
 
 // True when user-root/rel exists and is reachable.
-fn fs_user_exists(rel: *byte): i64 {
+/** `Fs.user_exists` @param rel @return i64. */
+fn Fs.user_exists(rel: *byte): i64 {
     if (Fs.scratch == null || rel == null) {
         return 0
     }
-    val n = fs_user_path(rel, Fs.scratch, FS_PATH_CAP)
+    val n = Fs.user_path(rel, Fs.scratch, FS_PATH_CAP)
     if (n < 0) {
         return 0
     }
@@ -356,9 +372,10 @@ fn fs_mkdir_p(path: *byte): i64 {
 }
 
 // Default writable root: $XDG_DATA_HOME/<app> or $HOME/.local/share/<app>, mkdir -p.
-fn fs_ensure_user_root(app: *byte): i64 {
+/** `Fs.ensure_user_root` @param app @return i64. */
+fn Fs.ensure_user_root(app: *byte): i64 {
     if (Fs.ready == 0) {
-        if (fs_init() == 0) {
+        if (Fs.init() == 0) {
             return 0
         }
     }

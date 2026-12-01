@@ -98,16 +98,16 @@ fn hybrid_register(): i64 {
 fn hybrid_bus_on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, ud: *byte, s: *Scene) {
     if (phase == BUS_PHASE_INPUT) {
         if (ty == BUS_EV_KEY) {
-            input_on_key(a, b)
-            nav_poll_actions()
-            mapui_poll_actions()
+            Input.on_key(a, b)
+            Nav.poll_actions()
+            MapUi.poll_actions()
         }
         if (ty == BUS_EV_MOUSE_MOVE) {
-            look_on_mouse_move(a, b)
+            Look.on_mouse_move(a, b)
         }
         if (ty == BUS_EV_MOUSE) {
             if (c == HYBRID_MOUSE_BTN_LEFT && d != 0 && s != null) {
-                mapui_click(s, a, b)
+                MapUi.click(s, a, b)
             }
         }
     }
@@ -117,10 +117,12 @@ fn hybrid_bus_on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, ud: 
 }
 
 // Stock BusRunner — uses hybrid_bind scene; demos with counters wrap via hybrid_bus_on_event.
+/** struct `HybridBusRunner`. */
 struct HybridBusRunner {
     tag: i64
 }
 
+/** `HybridBusRunner.on_event` @param phase @param ty @param a @param b @param c @param d @param ud. */
 fn *HybridBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, ud: *byte) {
     hybrid_bus_on_event(phase, ty, a, b, c, d, ud, hybrid_scene)
 }
@@ -131,7 +133,7 @@ fn hybrid_default_bus(): HybridBusRunner {
 
 // POLL slot: clear action edges, scene events begin, dispatch INPUT.
 fn hybrid_poll(s: *Scene, bus_runner: BusRunner) {
-    input_clear_edges()
+    Input.clear_edges()
     if (s != null) {
         scene_events_begin(s)
     }
@@ -154,10 +156,10 @@ fn hybrid_sim(s: *Scene, world: *World, player: i64, dt: f64, bus_runner: BusRun
     if (scene_has_hook(s, SCENE_HOOK_PHYSICS) != 0) {
         phys_step(s, dt)
     }
-    if (mapui_visible() == 0) {
-        nav_step(s, dt)
+    if (MapUi.visible() == 0) {
+        Nav.step(s, dt)
         if (world != null) {
-            nav_sync_world(world, player)
+            Nav.sync_world(world, player)
         }
     }
     scene_level_rebuild(s)
@@ -174,17 +176,19 @@ fn hybrid_present(s: *Scene, dt: f64, bus_runner: BusRunner) {
     bus_dispatch(BUS_PHASE_RENDER, bus_runner)
     scene_graphics_present(s, dt)
     if (scene_has_hook(s, SCENE_HOOK_GRAPHICS) != 0) {
-        gfx_present(s, dt)
-        mapui_draw(s, gfx_fb_ptr(), gfx_fb_width(), gfx_fb_height(), nav_pos_x(), nav_pos_y())
+        Gfx.present(s, dt)
+        MapUi.draw(s, Gfx.fb_ptr(), Gfx.fb_width(), Gfx.fb_height(), Nav.pos_x(), Nav.pos_y())
     }
     scene_events_end(s)
 }
 
 // Stock SystemRunner — uses hybrid_bind host + HybridBusRunner + PhysLevelRunner.
+/** struct `HybridRunner`. */
 struct HybridRunner {
     tag: i64
 }
 
+/** `HybridRunner.run_slot` @param kind @param world @param dt @param ud. */
 fn *HybridRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
     var bus = HybridBusRunner(tag: 0)
     var lvl = phys_level_runner()

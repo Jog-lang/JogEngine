@@ -49,7 +49,7 @@ fn bake_peekf(p: *byte, i: i64): f64 {
 }
 
 fn bake_compute_bounds() {
-    val nv = mesh_vert_count()
+    val nv = Mesh.vert_count()
     if (nv <= 0) {
         return
     }
@@ -141,7 +141,7 @@ fn bake_from_mesh(): i64 {
         return 0
     }
     bake_walls = 0
-    val nt = mesh_tri_count()
+    val nt = Mesh.tri_count()
     var t: i64 = 0
     while (t < nt) {
         val ia = mesh_get_i0(t)

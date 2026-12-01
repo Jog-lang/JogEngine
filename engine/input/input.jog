@@ -21,6 +21,7 @@ val ACTION_TOGGLE_MAP: i64 = 4
 val INPUT_MODE_PLAY: i64 = 0
 val INPUT_MODE_MAP: i64 = 1
 
+/** object `Input`. */
 object Input {
     ready: i64
     mode: i64
@@ -41,15 +42,18 @@ fn input_peek64(p: *byte, i: i64): i64 {
     return bytes.read_u64_le(p, i * 8)
 }
 
-fn input_ok(): i64 {
+/** `Input.ok` @return i64. */
+fn Input.ok(): i64 {
     return Input.ready
 }
 
-fn input_mode(): i64 {
+/** `Input.mode_get` @return i64. */
+fn Input.mode_get(): i64 {
     return Input.mode
 }
 
-fn input_set_mode(mode: i64) {
+/** `Input.set_mode` @param mode. */
+fn Input.set_mode(mode: i64) {
     if (mode == INPUT_MODE_MAP) {
         Input.mode = INPUT_MODE_MAP
     } else {
@@ -57,18 +61,21 @@ fn input_set_mode(mode: i64) {
     }
 }
 
-fn input_key_events(): i64 {
+/** `Input.key_events_get` @return i64. */
+fn Input.key_events_get(): i64 {
     return Input.key_events
 }
 
-fn input_press_count(action: i64): i64 {
+/** `Input.press_count_get` @param action @return i64. */
+fn Input.press_count_get(action: i64): i64 {
     if (Input.ready == 0 || action < 0 || action >= INPUT_ACTION_CAP) {
         return 0
     }
     return input_peek64(Input.press_count, action)
 }
 
-fn input_init(): i64 {
+/** `Input.init` @return i64. */
+fn Input.init(): i64 {
     if (Input.bind_sc == null) {
         Input.bind_sc = alloc(INPUT_ACTION_CAP * 8)
         if (Input.bind_sc == null) {
@@ -115,7 +122,8 @@ fn input_init(): i64 {
 }
 
 // Bind action id → SDL scancode. sc < 0 unbinds.
-fn input_bind(action: i64, scancode: i64) {
+/** `Input.bind` @param action @param scancode. */
+fn Input.bind(action: i64, scancode: i64) {
     if (Input.ready == 0 || action < 0 || action >= INPUT_ACTION_CAP) {
         return
     }
@@ -126,18 +134,21 @@ fn input_bind(action: i64, scancode: i64) {
     }
 }
 
-fn input_unbind(action: i64) {
-    input_bind(action, 0 - 1)
+/** `Input.unbind` @param action. */
+fn Input.unbind(action: i64) {
+    Input.bind(action, 0 - 1)
 }
 
-fn input_bound_scancode(action: i64): i64 {
+/** `Input.bound_scancode` @param action @return i64. */
+fn Input.bound_scancode(action: i64): i64 {
     if (Input.ready == 0 || action < 0 || action >= INPUT_ACTION_CAP) {
         return 0 - 1
     }
     return input_peek64(Input.bind_sc, action)
 }
 
-fn input_clear_binds() {
+/** `Input.clear_binds`. */
+fn Input.clear_binds() {
     if (Input.ready == 0) {
         return
     }
@@ -148,7 +159,8 @@ fn input_clear_binds() {
     }
 }
 
-fn input_clear_edges() {
+/** `Input.clear_edges`. */
+fn Input.clear_edges() {
     if (Input.ready == 0) {
         return
     }
@@ -160,7 +172,8 @@ fn input_clear_edges() {
     }
 }
 
-fn input_reset_stats() {
+/** `Input.reset_stats`. */
+fn Input.reset_stats() {
     if (Input.ready == 0) {
         return
     }
@@ -173,7 +186,8 @@ fn input_reset_stats() {
 }
 
 // Level: 1 while held.
-fn input_down(action: i64): i64 {
+/** `Input.down_get` @param action @return i64. */
+fn Input.down_get(action: i64): i64 {
     if (Input.ready == 0 || action < 0 || action >= INPUT_ACTION_CAP) {
         return 0
     }
@@ -181,14 +195,16 @@ fn input_down(action: i64): i64 {
 }
 
 // Edge since last clear (does not clear).
-fn input_just_pressed(action: i64): i64 {
+/** `Input.just_pressed` @param action @return i64. */
+fn Input.just_pressed(action: i64): i64 {
     if (Input.ready == 0 || action < 0 || action >= INPUT_ACTION_CAP) {
         return 0
     }
     return input_peek64(Input.edge_down, action)
 }
 
-fn input_just_released(action: i64): i64 {
+/** `Input.just_released` @param action @return i64. */
+fn Input.just_released(action: i64): i64 {
     if (Input.ready == 0 || action < 0 || action >= INPUT_ACTION_CAP) {
         return 0
     }
@@ -196,7 +212,8 @@ fn input_just_released(action: i64): i64 {
 }
 
 // Read and clear pressed edge (mapui toggle).
-fn input_consume_pressed(action: i64): i64 {
+/** `Input.consume_pressed` @param action @return i64. */
+fn Input.consume_pressed(action: i64): i64 {
     if (Input.ready == 0 || action < 0 || action >= INPUT_ACTION_CAP) {
         return 0
     }
@@ -206,7 +223,8 @@ fn input_consume_pressed(action: i64): i64 {
 }
 
 // Force level/edge (tests / smoke helpers).
-fn input_force(action: i64, down: i64) {
+/** `Input.force` @param action @param down. */
+fn Input.force(action: i64, down: i64) {
     if (Input.ready == 0 || action < 0 || action >= INPUT_ACTION_CAP) {
         return
     }
@@ -227,7 +245,8 @@ fn input_force(action: i64, down: i64) {
 }
 
 // Bus KEY handler — match scancode against binds; update down + edges.
-fn input_on_key(scancode: i64, down: i64) {
+/** `Input.on_key` @param scancode @param down. */
+fn Input.on_key(scancode: i64, down: i64) {
     if (Input.ready == 0) {
         return
     }

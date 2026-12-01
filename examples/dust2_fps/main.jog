@@ -183,7 +183,7 @@ fn main() {
     }
 
     print("dust2_fps: loading OBJ...\n")
-    if (mesh_load_obj(c"assets/de_dust2.obj") != 0) {
+    if (Mesh.load_obj(c"assets/de_dust2.obj") != 0) {
         panic("mesh_load_obj failed\n")
     }
     print("dust2_fps: verts/tris loaded\n")

@@ -18,6 +18,7 @@ fn r3d_present_backend_id(): i64 {
 
 // Package singleton camera + column depth (JOG-266).
 // Note: object BSS zero-init (spawn pose filled by r3d_bind_camera / nav).
+/** object `R3dCam`. */
 object R3dCam {
     pos_x: f64
     pos_y: f64

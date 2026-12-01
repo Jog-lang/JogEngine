@@ -15,12 +15,14 @@ import jog_sdl.sdl
 import jog_engine.engine.core
 import jog_engine.engine.bus
 
+/** object `Plat`. */
 object Plat {
     // 1 → drain GetRelativeMouseDelta into BUS_EV_MOUSE_MOVE during poll.
     rel_drain: i64
 }
 
-fn plat_set_rel_drain(on: i64) {
+/** `Plat.set_rel_drain` @param on. */
+fn Plat.set_rel_drain(on: i64) {
     if (on != 0) {
         Plat.rel_drain = 1
     } else {
@@ -28,22 +30,26 @@ fn plat_set_rel_drain(on: i64) {
     }
 }
 
-fn plat_rel_drain(): i64 {
+/** `Plat.rel_drain_get` @return i64. */
+fn Plat.rel_drain_get(): i64 {
     return Plat.rel_drain
 }
 
-fn plat_sdl_init_video(): i64 {
+/** `Plat.sdl_init_video` @return i64. */
+fn Plat.sdl_init_video(): i64 {
     if Init(InitFlag.Video) != null {
         return 0
     }
     return 1
 }
 
-fn plat_sdl_quit() {
+/** `Plat.sdl_quit`. */
+fn Plat.sdl_quit() {
     Quit()
 }
 
 // Soft-FB window shell: streaming texture sized to the CPU present buffer.
+/** struct `SdlShell`. */
 struct SdlShell {
     win: Window
     ren: Renderer
@@ -133,7 +139,7 @@ fn sdl_shell_sync_mouse(shell: *SdlShell, want_lock: i64) {
         }
         shell.mouse_lock = on
     }
-    plat_set_rel_drain(on)
+    Plat.set_rel_drain(on)
 }
 
 fn sdl_shell_flush_rel_mouse() {
@@ -152,11 +158,12 @@ fn sdl_shell_close(shell: *SdlShell) {
     }
     shell.ready = 0
     shell.mouse_lock = 0
-    plat_set_rel_drain(0)
+    Plat.set_rel_drain(0)
 }
 
 // Stock Platform: SDL events → bus_push_*. ignore_device_rel=1 skips hardware
 // relative deltas (smoke drives look via bus only).
+/** struct `SdlPlatform`. */
 struct SdlPlatform {
     ev: EventBuf
     quit: i64
@@ -179,6 +186,7 @@ fn sdl_platform(win_w: i64, win_h: i64, fb_w: i64, fb_h: i64, ignore_device_rel:
     )
 }
 
+/** `SdlPlatform.poll_events`. */
 fn *SdlPlatform.poll_events() {
     while (self.ev.poll()) {
         val kind = self.ev.kind()
@@ -226,6 +234,7 @@ fn *SdlPlatform.poll_events() {
     }
 }
 
+/** `SdlPlatform.should_quit` @return i64. */
 fn *SdlPlatform.should_quit(): i64 {
     return self.quit
 }

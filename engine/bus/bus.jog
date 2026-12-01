@@ -52,15 +52,22 @@ var bus_disp_render: i64 = 0
 
 // Hot-path handler: one event → demo/engine code (kind+ud via runner, like PhaseQueue).
 // hybrid_demo: KEY→nav/mapui, MOUSE_MOVE→look (if lock), MOUSE→mapui_click, QUIT.
+/** interface struct `BusRunner`. */
 interface struct BusRunner {
+    /** `on_event` @param phase @param ty @param a @param b @param c @param d @param ud. */
     fn on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, ud: *byte)
 }
 
 // Replaceable bus surface — demos may bind a custom impl; DefaultBus is the stock one.
+/** interface struct `EventBus`. */
 interface struct EventBus {
+    /** `frame_begin`. */
     fn frame_begin()
+    /** `push` @param phase @param ty @param a @param b @param c @param d @return i64. */
     fn push(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64): i64
+    /** `dispatch` @param phase @param runner. */
     fn dispatch(phase: i64, runner: BusRunner)
+    /** `frame_end`. */
     fn frame_end()
 }
 
@@ -254,22 +261,27 @@ fn bus_push_custom(phase: i64, code: i64, a: i64, b: i64): i64 {
 }
 
 // Stock EventBus — demos cast to EventBus when they want the replaceable seam.
+/** struct `DefaultBus`. */
 struct DefaultBus {
     tag: i64
 }
 
+/** `DefaultBus.frame_begin`. */
 fn *DefaultBus.frame_begin() {
     bus_frame_begin(null)
 }
 
+/** `DefaultBus.push` @param phase @param ty @param a @param b @param c @param d @return i64. */
 fn *DefaultBus.push(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64): i64 {
     return bus_push(phase, ty, a, b, c, d)
 }
 
+/** `DefaultBus.dispatch` @param phase @param runner. */
 fn *DefaultBus.dispatch(phase: i64, runner: BusRunner) {
     bus_dispatch(phase, runner)
 }
 
+/** `DefaultBus.frame_end`. */
 fn *DefaultBus.frame_end() {
     bus_frame_end(null)
 }
