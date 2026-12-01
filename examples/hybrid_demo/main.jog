@@ -1,7 +1,7 @@
 // Hybrid demo: scene + bus + level + physics + WASD + mouse look + PresentBackend + M map (JOG-252…261).
 // Proof shell for the hybrid 2D/3D stack (not Dust2). Wires replaceable seams with stock impls.
-// Offline M1/M4: engine.fs content/user roots + engine.platform_sdl stock Platform/soft present.
-// Demo still owns map/prop content (JOG-268) via seed.jog.
+// Offline M1/M4/M2/M6: engine.fs roots + platform_sdl shell + assets registry + JPK pack.
+// Demo still owns map/prop content (JOG-268) via seed.jog / content/ / content.jpk.
 //
 // Frame (via engine.app PhaseQueue):
 //   POLL  — SdlPlatform → bus_push_*; bus_dispatch INPUT (KEY→nav/mapui, MOVE→look, MOUSE→click)
@@ -28,6 +28,7 @@ import jog_engine.engine.graphics
 import jog_engine.engine.mapui
 import jog_engine.engine.jobs
 import jog_engine.engine.msg
+import jog_engine.engine.assets
 import jog_engine.engine.render3d
 
 val WIN_W: i32 = 640
@@ -116,6 +117,85 @@ fn smoke_fs_roots(): i64 {
     var head: [32]u8
     val cn = fs_open_content(c"jog.mod" as *byte, head[..].ptr, 32)
     if (cn < 1) {
+        return 0
+    }
+    return 1
+}
+
+// Prove M2 registry + M6 JPK pack (multi-handle + pack-over-content reads).
+fn smoke_assets_pack(): i64 {
+    if (assets_init(16) == 0) {
+        return 0
+    }
+    // Loose content under content/ via fs content root.
+    val h_loose = assets_load_raw(c"content/smoke-m2.txt" as *byte)
+    if (h_loose < 0) {
+        return 0
+    }
+    if (assets_status_of(h_loose) != ASSET_READY) {
+        return 0
+    }
+    if (assets_kind_of(h_loose) != ASSET_KIND_RAW) {
+        return 0
+    }
+    if (assets_nbytes_of(h_loose) < 8) {
+        return 0
+    }
+    val loose_ptr = assets_data_of(h_loose)
+    if (loose_ptr == null) {
+        return 0
+    }
+    // Expect "hybrid-m2-pack-ok\n"
+    if ((loose_ptr[0] & 255) != 104 || (loose_ptr[7] & 255) != 109) {
+        return 0
+    }
+    // Mount demo-owned JPK next to binary (cooked by scripts/pack-assets.py).
+    if (pack_mount_content(c"content.jpk" as *byte) == 0) {
+        return 0
+    }
+    if (pack_ok() == 0 || pack_count() < 2) {
+        return 0
+    }
+    if (pack_exists(c"smoke-m2.txt" as *byte) == 0) {
+        return 0
+    }
+    if (pack_exists(c"checker.ppm" as *byte) == 0) {
+        return 0
+    }
+    // Second handle from pack path (pack wins over loose when mounted).
+    val h_pack = assets_load_raw(c"smoke-m2.txt" as *byte)
+    if (h_pack < 0 || h_pack == h_loose) {
+        return 0
+    }
+    if (assets_live_count() < 2) {
+        return 0
+    }
+    val h_ppm = assets_load_ppm(c"checker.ppm" as *byte)
+    if (h_ppm < 0) {
+        return 0
+    }
+    if (assets_kind_of(h_ppm) != ASSET_KIND_PPM) {
+        return 0
+    }
+    if (assets_width_of(h_ppm) != 16 || assets_height_of(h_ppm) != 16) {
+        return 0
+    }
+    if (assets_nbytes_of(h_ppm) != 16 * 16 * 4) {
+        return 0
+    }
+    if (assets_data_of(h_ppm) == null) {
+        return 0
+    }
+    // Release one handle; others stay live.
+    assets_release(h_loose)
+    if (assets_alive(h_loose) != 0) {
+        return 0
+    }
+    if (assets_alive(h_pack) == 0 || assets_alive(h_ppm) == 0) {
+        return 0
+    }
+    pack_unmount()
+    if (pack_ok() != 0) {
         return 0
     }
     return 1
@@ -514,6 +594,9 @@ fn main() {
     if (smoke != 0) {
         if (smoke_fs_roots() == 0) {
             panic("hybrid_demo fs roots failed\n")
+        }
+        if (smoke_assets_pack() == 0) {
+            panic("hybrid_demo assets/pack failed\n")
         }
         if (smoke_level_mutate(&scene) == 0) {
             panic("hybrid_demo level mutate failed\n")

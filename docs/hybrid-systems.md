@@ -4,13 +4,13 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 
 | | |
 |---|---|
-| Packages | `engine.scene`, `bus`, `level`, `physics`, `nav`, `look`, `graphics`, `mapui`, plus `fs` / `platform_sdl` |
+| Packages | `engine.scene`, `bus`, `level`, `physics`, `nav`, `look`, `graphics`, `mapui`, plus `fs` / `platform_sdl` / `assets` |
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) |
-| Offline shell | `engine.fs` (content/user roots) + `engine.platform_sdl` (stock `Platform` + soft-FB present) |
-| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; M2 asset registry / M6 packs |
+| Offline shell | `engine.fs` + `platform_sdl` + multi-handle `assets` registry + JPK1 pack |
+| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; M3 level blobs / M5 action map |
 
-Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
+Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
 **Std helpers (JOG-265):** LE pick/poke goes through `std.bytes` (`write_u32_le` / `read_u64_le`, …); capped file loads use `std.io.read_into`. Milli-unit `pokef`/`peekf` wrappers stay engine-local (`MILLI_SCALE`) until IEEE f64 bitcast lands. Prefer `std.math` / `std.os` over demo-local abs/min/env externs.
 
@@ -20,13 +20,16 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Offline M1 + M4:** `engine.fs` sets a content root (`fs_set_content_root` / `fs_open_content` / `fs_content_path`) and a writable user root (`fs_ensure_user_root` / `fs_user_path`). `engine.platform_sdl` supplies stock `SdlPlatform` (SDL → bus) plus `SdlShell` (window + streaming texture upload + relative-mouse sync). `hybrid_demo` configures sizes/title and still owns map content.
 
+**Offline M2 + M6:** `engine.assets` multi-handle registry (`assets_init` / `assets_load_raw` / `assets_load_ppm` / `assets_release`, gen+status SoA). Ship pack format is **JPK1** (custom uncompressed, not zip — Jog std has no zip codec): magic `JPK1` + version + sequential path/data entries. Runtime: `pack_mount_content` / `pack_open` / `pack_exists`; content reads prefer mounted pack then `fs_open_content` (`assets_read_content`). Cook: `scripts/pack-assets.py`; assemble `dist/<demo>/`: `scripts/assemble-dist.sh`. `hybrid_demo` proves loose `content/` + `content.jpk`.
+
 ---
 
 ## Package roles
 
 | Package | Owns | Does not own |
 |---|---|---|
-| **fs** | Content root + user data dir resolve/open | Asset registry, pack format, save schema |
+| **fs** | Content root + user data dir resolve/open | Registry handles, save schema |
+| **assets** | Multi-handle registry + JPK1 pack mount/read + tex/mesh helpers | Demo content layout; zip/PCK |
 | **platform_sdl** | Stock `SdlPlatform` + `SdlShell` soft present / mouse lock | Bus handlers, map content, PresentBackend draw |
 | **scene** | Tile grid, cube SoA, optional `World*`, generation, hook bits | Event ring, dirty API, collision bake, camera, fb draw |
 | **bus** | Frame ring + phase dispatch (`EventBus` / `BusRunner`) | SDL poll (stock: `platform_sdl`) |
@@ -244,13 +247,14 @@ Content replaceability: demos own grids via `level_load` / `level_seed_room` + l
 ## Caller wiring checklist (`hybrid_demo`)
 
 1. `fs_init` / `fs_set_content_root` / `fs_ensure_user_root` (demo-owned roots)
-2. `app_init` / `bus_init` / `world_init` / `scene_init`
-3. `phys_init` / `gfx_init` / `mapui_init` / `look_init` (+ sens / clamp / default pitch / palettes / cube half)
-4. `hybrid_seed_scene` (demo map + cubes); `phys_rebuild`
-5. `nav_init` + speed/radius/FOV/eye + `nav_bind_keys` + `look_apply_default_pitch` + `nav_bind_camera`
-6. `scene_set_hook` for EVENTS / PHYSICS / LEVEL / GRAPHICS
-7. PhaseQueue: POLL / SIM / PRESENT → `DemoRunner`
-8. `plat_sdl_init_video` / `sdl_shell_open` / `sdl_platform`
-9. Loop: `app_frame` → `sdl_shell_sync_mouse` → `sdl_shell_present`
+2. `assets_init` (+ optional `pack_mount_content("content.jpk")` for ship layout)
+3. `app_init` / `bus_init` / `world_init` / `scene_init`
+4. `phys_init` / `gfx_init` / `mapui_init` / `look_init` (+ sens / clamp / default pitch / palettes / cube half)
+5. `hybrid_seed_scene` (demo map + cubes); `phys_rebuild`
+6. `nav_init` + speed/radius/FOV/eye + `nav_bind_keys` + `look_apply_default_pitch` + `nav_bind_camera`
+7. `scene_set_hook` for EVENTS / PHYSICS / LEVEL / GRAPHICS
+8. PhaseQueue: POLL / SIM / PRESENT → `DemoRunner`
+9. `plat_sdl_init_video` / `sdl_shell_open` / `sdl_platform`
+10. Loop: `app_frame` → `sdl_shell_sync_mouse` → `sdl_shell_present`
 
 See package file headers under `engine/*/…jog` for public API notes that match this map.

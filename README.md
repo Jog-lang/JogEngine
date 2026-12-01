@@ -18,12 +18,13 @@ JogEngine/
   engine/graphics/ mapui/ jobs/ assets/ msg/ collision/ render2d/ render3d/ audio/
   deps/jog_sdl-*.jogz     # packed JogSDL (gitignored; scripts/pack-deps.sh)
   examples/core_loop/     # Clock/System/PhaseQueue/World/App smoke
-  examples/hybrid_demo/   # tile/cube hybrid shell (not Dust2)
+  examples/hybrid_demo/   # tile/cube hybrid shell (not Dust2); content/ + content.jpk
   examples/raycaster/     # native 3D demo
   examples/dust2_fps/     # OBJ soft-mesh FPS (WASD + jump)
   examples/tilemap2d/     # Phase 2 tiles+sprites+UI
   examples/raycaster-emscripten/
-  scripts/                # pack-deps + SDL3 prefix helpers (from JogSDL)
+  scripts/                # pack-deps, pack-assets.py (JPK1), assemble-dist.sh, SDL3 helpers
+  dist/                   # optional ship layout (gitignored); scripts/assemble-dist.sh
   prefix/                 # local SDL3 3.4.18 (gitignored); symlink sibling JogSDL/prefix OK
 ```
 
@@ -98,7 +99,7 @@ cd examples/hybrid_demo
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 ```
 
-Tile/cube level host via scene + bus + level + physics + WASD nav + mouse look + PresentBackend (CPU DDA 3D / top-down 2D, Vulkan-shaped stub) + M map click-edit. Not Dust2. See [`docs/hybrid-systems.md`](docs/hybrid-systems.md).
+Tile/cube level host via scene + bus + level + physics + WASD nav + mouse look + PresentBackend (CPU DDA 3D / top-down 2D, Vulkan-shaped stub) + M map click-edit. Offline: `engine.fs` roots, multi-handle `engine.assets` registry, JPK1 pack (`content.jpk`; cook with `scripts/pack-assets.py`, ship folder via `scripts/assemble-dist.sh`). Not Dust2. See [`docs/hybrid-systems.md`](docs/hybrid-systems.md).
 
 
 ## Library check

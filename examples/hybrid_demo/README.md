@@ -2,7 +2,7 @@
 
 Tile/cube hybrid shell: bus, level, physics, WASD nav, mouse look, PresentBackend CPU (DDA 3D / tiles 2D), and M→map click create/destroy walls. Not Dust2.
 
-Demo-owned content lives in `seed.jog` (arena + prop cubes). Engine packages are configured from `main.jog` (look/nav/mapui/graphics palettes and knobs) — no hybrid sample map inside `engine/` (JOG-268). Uses `engine.fs` (content/user roots) and `engine.platform_sdl` (stock Platform + soft-FB present).
+Demo-owned content lives in `seed.jog` (arena + prop cubes) plus `content/` / `content.jpk` (M2/M6 assets). Engine packages are configured from `main.jog` (look/nav/mapui/graphics palettes and knobs) — no hybrid sample map inside `engine/` (JOG-268). Uses `engine.fs`, `engine.platform_sdl`, and `engine.assets` (registry + JPK1 pack).
 
 Systems overview (frame loop, seams, schemas): [`../../docs/hybrid-systems.md`](../../docs/hybrid-systems.md).
 
@@ -14,8 +14,14 @@ export LD_LIBRARY_PATH=../../prefix/lib64:../../prefix/lib:${LD_LIBRARY_PATH:-}
 # pack jog_sdl 0.1.5 if needed:
 # (cd ../.. && ./scripts/pack-deps.sh)
 
+# refresh content.jpk after editing content/:
+# python3 ../../scripts/pack-assets.py content -o content.jpk
+
 "$JOG_BUILD" build -o out/hybrid_demo
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
+
+# optional ship folder (binary + jpk + loose content):
+# (cd ../.. && ./scripts/assemble-dist.sh hybrid_demo)
 ```
 
-Expect `hybrid_demo smoke ok`. CPU PresentBackend DDA walls + soft cubes; relative mouse look (mouse-right turns right; slight default look-down; pitch clamped) while map closed; M opens map (mouse unlock); left-click tiles to create/destroy walls — phys rebuilds live.
+Expect `hybrid_demo smoke ok`. Smoke covers fs roots, multi-handle registry + JPK pack, WASD wall walk, look clamp, map click-edit, DDA. CPU PresentBackend DDA walls + soft cubes; relative mouse look while map closed; M opens map; left-click tiles to create/destroy walls.
