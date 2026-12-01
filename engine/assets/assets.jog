@@ -1,9 +1,15 @@
-// engine.assets — async PPM load on dispatcher_io (Phase 4).
+// engine.assets — multi-handle registry (offline Must M2) + async PPM.
 // Completions land in package state then msg_push_asset on poll.
-// Texture + mesh helpers live in texture.jog / mesh.jog (same package).
+// Texture / mesh / pack helpers: texture.jog / mesh.jog / pack.jog (same package).
+//
+// Handles are slot indices with generation (world-style). Sync loads resolve
+// under the mounted JPK pack when present, else engine.fs content root.
+// Legacy assets_request_ppm keeps a one-in-flight async path for streaming smoke.
 
+import std.bytes
 import jog_engine.engine.jobs
 import jog_engine.engine.msg
+import jog_engine.engine.fs
 
 val ASSET_IDLE: i64 = 0
 val ASSET_PENDING: i64 = 1
@@ -11,7 +17,15 @@ val ASSET_READY: i64 = 2
 val ASSET_ERROR: i64 = 3
 val ASSET_STALE: i64 = 4
 
-// One in-flight request singleton (JOG-266).
+val ASSET_KIND_NONE: i64 = 0
+val ASSET_KIND_RAW: i64 = 1
+val ASSET_KIND_PPM: i64 = 2
+
+val ASSET_DEFAULT_CAP: i64 = 32
+val ASSET_RAW_CAP: i64 = 65536
+val ASSET_PATH_STORE: i64 = 256
+
+// One in-flight request singleton (streaming / Phase 4).
 object AssetReq {
     status: i64
     slot: i64
@@ -21,6 +35,321 @@ object AssetReq {
     path: *byte
     result: i64
     nbytes: i64
+}
+
+// Multi-handle registry SoA (JOG offline M2).
+object Assets {
+    ready: i64
+    cap: i64
+    live: i64
+    status: *byte
+    gen: *byte
+    kind: *byte
+    nbytes: *byte
+    width: *byte
+    height: *byte
+    data: *byte
+    // Path store: ASSET_PATH_STORE bytes per slot (NUL cstr).
+    paths: *byte
+    // Scratch for content reads / decode.
+    scratch: *byte
+    scratch_cap: i64
+}
+
+fn assets_poke64(p: *byte, i: i64, v: i64) {
+    bytes.write_u64_le(p, i * 8, v)
+}
+
+fn assets_peek64(p: *byte, i: i64): i64 {
+    return bytes.read_u64_le(p, i * 8)
+}
+
+fn assets_poke_ptr(p: *byte, i: i64, v: *byte) {
+    // Store pointer bits as i64 via LE poke (host pointer width ≤ 8).
+    assets_poke64(p, i, v as i64)
+}
+
+fn assets_peek_ptr(p: *byte, i: i64): *byte {
+    return assets_peek64(p, i) as *byte
+}
+
+fn assets_ok(): i64 {
+    return Assets.ready
+}
+
+fn assets_cap(): i64 {
+    return Assets.cap
+}
+
+fn assets_live_count(): i64 {
+    return Assets.live
+}
+
+fn assets_init(cap: i64): i64 {
+    var c = cap
+    if (c <= 0) {
+        c = ASSET_DEFAULT_CAP
+    }
+    if (Assets.ready != 0 && Assets.cap == c) {
+        return 1
+    }
+    Assets.status = alloc(c * 8)
+    Assets.gen = alloc(c * 8)
+    Assets.kind = alloc(c * 8)
+    Assets.nbytes = alloc(c * 8)
+    Assets.width = alloc(c * 8)
+    Assets.height = alloc(c * 8)
+    Assets.data = alloc(c * 8)
+    Assets.paths = alloc(c * ASSET_PATH_STORE)
+    Assets.scratch_cap = ASSET_RAW_CAP
+    Assets.scratch = alloc(Assets.scratch_cap)
+    if (Assets.status == null || Assets.gen == null || Assets.kind == null || Assets.nbytes == null) {
+        return 0
+    }
+    if (Assets.width == null || Assets.height == null || Assets.data == null || Assets.paths == null || Assets.scratch == null) {
+        return 0
+    }
+    Assets.cap = c
+    Assets.live = 0
+    var i: i64 = 0
+    while (i < c) {
+        assets_poke64(Assets.status, i, ASSET_IDLE)
+        assets_poke64(Assets.gen, i, 1)
+        assets_poke64(Assets.kind, i, ASSET_KIND_NONE)
+        assets_poke64(Assets.nbytes, i, 0)
+        assets_poke64(Assets.width, i, 0)
+        assets_poke64(Assets.height, i, 0)
+        assets_poke_ptr(Assets.data, i, null)
+        Assets.paths[i * ASSET_PATH_STORE] = 0
+        i = i + 1
+    }
+    Assets.ready = 1
+    return 1
+}
+
+fn assets_path_slot(slot: i64): *byte {
+    return Assets.paths + (slot * ASSET_PATH_STORE)
+}
+
+fn assets_copy_path(slot: i64, rel: *byte): i64 {
+    if (rel == null) {
+        return 0
+    }
+    val dest = assets_path_slot(slot)
+    var i: i64 = 0
+    while (rel[i] != 0) {
+        if (i + 1 >= ASSET_PATH_STORE) {
+            return 0
+        }
+        dest[i] = rel[i]
+        i = i + 1
+    }
+    dest[i] = 0
+    return 1
+}
+
+fn assets_alloc_slot(): i64 {
+    if (Assets.ready == 0) {
+        return 0 - 1
+    }
+    var i: i64 = 0
+    while (i < Assets.cap) {
+        if (assets_peek64(Assets.status, i) == ASSET_IDLE) {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+fn assets_alive(h: i64): i64 {
+    if (Assets.ready == 0 || h < 0 || h >= Assets.cap) {
+        return 0
+    }
+    val st = assets_peek64(Assets.status, h)
+    if (st == ASSET_IDLE) {
+        return 0
+    }
+    return 1
+}
+
+fn assets_status_of(h: i64): i64 {
+    if (assets_alive(h) == 0) {
+        return ASSET_IDLE
+    }
+    return assets_peek64(Assets.status, h)
+}
+
+fn assets_gen_of(h: i64): i64 {
+    if (Assets.ready == 0 || h < 0 || h >= Assets.cap) {
+        return 0
+    }
+    return assets_peek64(Assets.gen, h)
+}
+
+fn assets_kind_of(h: i64): i64 {
+    if (assets_alive(h) == 0) {
+        return ASSET_KIND_NONE
+    }
+    return assets_peek64(Assets.kind, h)
+}
+
+fn assets_nbytes_of(h: i64): i64 {
+    if (assets_alive(h) == 0) {
+        return 0
+    }
+    return assets_peek64(Assets.nbytes, h)
+}
+
+fn assets_width_of(h: i64): i64 {
+    if (assets_alive(h) == 0) {
+        return 0
+    }
+    return assets_peek64(Assets.width, h)
+}
+
+fn assets_height_of(h: i64): i64 {
+    if (assets_alive(h) == 0) {
+        return 0
+    }
+    return assets_peek64(Assets.height, h)
+}
+
+fn assets_data_of(h: i64): *byte {
+    if (assets_alive(h) == 0) {
+        return null
+    }
+    return assets_peek_ptr(Assets.data, h)
+}
+
+fn assets_path_of(h: i64): *byte {
+    if (assets_alive(h) == 0) {
+        return null
+    }
+    return assets_path_slot(h)
+}
+
+fn assets_release(h: i64) {
+    if (Assets.ready == 0 || h < 0 || h >= Assets.cap) {
+        return
+    }
+    if (assets_peek64(Assets.status, h) == ASSET_IDLE) {
+        return
+    }
+    assets_poke64(Assets.status, h, ASSET_IDLE)
+    assets_poke64(Assets.kind, h, ASSET_KIND_NONE)
+    assets_poke64(Assets.nbytes, h, 0)
+    assets_poke64(Assets.width, h, 0)
+    assets_poke64(Assets.height, h, 0)
+    assets_poke_ptr(Assets.data, h, null)
+    Assets.paths[h * ASSET_PATH_STORE] = 0
+    val g = assets_peek64(Assets.gen, h) + 1
+    if (g <= 0) {
+        assets_poke64(Assets.gen, h, 1)
+    } else {
+        assets_poke64(Assets.gen, h, g)
+    }
+    if (Assets.live > 0) {
+        Assets.live = Assets.live - 1
+    }
+}
+
+// Sync: load relative content path as raw bytes into a new handle. Returns handle or -1.
+fn assets_load_raw(rel: *byte): i64 {
+    if (Assets.ready == 0) {
+        if (assets_init(ASSET_DEFAULT_CAP) == 0) {
+            return 0 - 1
+        }
+    }
+    if (rel == null || rel[0] == 0) {
+        return 0 - 1
+    }
+    val slot = assets_alloc_slot()
+    if (slot < 0) {
+        return 0 - 1
+    }
+    val n = assets_read_content(rel, Assets.scratch, Assets.scratch_cap)
+    if (n < 1) {
+        return 0 - 1
+    }
+    val buf = alloc(n)
+    if (buf == null) {
+        return 0 - 1
+    }
+    var i: i64 = 0
+    while (i < n) {
+        buf[i] = Assets.scratch[i]
+        i = i + 1
+    }
+    if (assets_copy_path(slot, rel) == 0) {
+        return 0 - 1
+    }
+    assets_poke64(Assets.status, slot, ASSET_READY)
+    assets_poke64(Assets.kind, slot, ASSET_KIND_RAW)
+    assets_poke64(Assets.nbytes, slot, n)
+    assets_poke64(Assets.width, slot, 0)
+    assets_poke64(Assets.height, slot, 0)
+    assets_poke_ptr(Assets.data, slot, buf)
+    Assets.live = Assets.live + 1
+    return slot
+}
+
+// Sync: load PPM under content/pack into ARGB pixels. Returns handle or -1.
+fn assets_load_ppm(rel: *byte): i64 {
+    if (Assets.ready == 0) {
+        if (assets_init(ASSET_DEFAULT_CAP) == 0) {
+            return 0 - 1
+        }
+    }
+    if (rel == null || rel[0] == 0) {
+        return 0 - 1
+    }
+    val slot = assets_alloc_slot()
+    if (slot < 0) {
+        return 0 - 1
+    }
+    val raw_n = assets_read_content(rel, Assets.scratch, Assets.scratch_cap)
+    if (raw_n < 8) {
+        return 0 - 1
+    }
+    // Stage raw aside so scratch can hold the ARGB decode (saves a large alloc).
+    val raw = alloc(raw_n)
+    if (raw == null) {
+        return 0 - 1
+    }
+    var ri: i64 = 0
+    while (ri < raw_n) {
+        raw[ri] = Assets.scratch[ri]
+        ri = ri + 1
+    }
+    val rc = tex_decode_ppm(raw, raw_n, Assets.scratch, Assets.scratch_cap)
+    if (rc != 0) {
+        return 0 - 1
+    }
+    val pix_n = tex_w * tex_h * 4
+    if (pix_n < 1 || pix_n > Assets.scratch_cap) {
+        return 0 - 1
+    }
+    val out = alloc(pix_n)
+    if (out == null) {
+        return 0 - 1
+    }
+    var pi: i64 = 0
+    while (pi < pix_n) {
+        out[pi] = Assets.scratch[pi]
+        pi = pi + 1
+    }
+    if (assets_copy_path(slot, rel) == 0) {
+        return 0 - 1
+    }
+    assets_poke64(Assets.status, slot, ASSET_READY)
+    assets_poke64(Assets.kind, slot, ASSET_KIND_PPM)
+    assets_poke64(Assets.nbytes, slot, pix_n)
+    assets_poke64(Assets.width, slot, tex_w)
+    assets_poke64(Assets.height, slot, tex_h)
+    assets_poke_ptr(Assets.data, slot, out)
+    Assets.live = Assets.live + 1
+    return slot
 }
 
 fn assets_status(): i64 {
@@ -41,7 +370,21 @@ fn assets_io_worker(arg: *byte) {
     val cap = AssetReq.out_cap
     var rc: i64 = 0 - 1
     if (path != null && out != null && cap > 0) {
-        rc = tex_load_ppm(path, out, cap)
+        // Prefer content-root / pack when registry scratch + fs are ready and
+        // path looks relative (no leading '/' / Windows drive). Else filesystem.
+        var used_content: i64 = 0
+        if (Assets.ready != 0 && Assets.scratch != null && fs_ok() != 0) {
+            if (path[0] != 47 && !(path[0] != 0 && path[1] == 58)) {
+                val raw_n = assets_read_content(path, Assets.scratch, Assets.scratch_cap)
+                if (raw_n >= 8) {
+                    rc = tex_decode_ppm(Assets.scratch, raw_n, out, cap)
+                    used_content = 1
+                }
+            }
+        }
+        if (used_content == 0) {
+            rc = tex_load_ppm(path, out, cap)
+        }
     }
     if (jobs_io_generation_live(gen) == 0) {
         AssetReq.status = ASSET_STALE
