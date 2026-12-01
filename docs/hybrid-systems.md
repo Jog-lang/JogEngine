@@ -4,12 +4,13 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 
 | | |
 |---|---|
-| Packages | `engine.scene`, `bus`, `level`, `physics`, `nav`, `look`, `graphics`, `mapui` |
+| Packages | `engine.scene`, `bus`, `level`, `physics`, `nav`, `look`, `graphics`, `mapui`, plus `fs` / `platform_sdl` |
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) |
-| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS |
+| Offline shell | `engine.fs` (content/user roots) + `engine.platform_sdl` (stock `Platform` + soft-FB present) |
+| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; M2 asset registry / M6 packs |
 
-Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
+Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
 **Std helpers (JOG-265):** LE pick/poke goes through `std.bytes` (`write_u32_le` / `read_u64_le`, …); capped file loads use `std.io.read_into`. Milli-unit `pokef`/`peekf` wrappers stay engine-local (`MILLI_SCALE`) until IEEE f64 bitcast lands. Prefer `std.math` / `std.os` over demo-local abs/min/env externs.
 
@@ -17,19 +18,23 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Demo extract (JOG-268):** Sample arena / prop cubes live in `examples/hybrid_demo/seed.jog`. Engine keeps generic `level_seed_room` / `level_load` / mutate APIs. Palettes, cube half-extent, nav FOV/eye height, look/mapui knobs are set from the demo after init.
 
+**Offline M1 + M4:** `engine.fs` sets a content root (`fs_set_content_root` / `fs_open_content` / `fs_content_path`) and a writable user root (`fs_ensure_user_root` / `fs_user_path`). `engine.platform_sdl` supplies stock `SdlPlatform` (SDL → bus) plus `SdlShell` (window + streaming texture upload + relative-mouse sync). `hybrid_demo` configures sizes/title and still owns map content.
+
 ---
 
 ## Package roles
 
 | Package | Owns | Does not own |
 |---|---|---|
+| **fs** | Content root + user data dir resolve/open | Asset registry, pack format, save schema |
+| **platform_sdl** | Stock `SdlPlatform` + `SdlShell` soft present / mouse lock | Bus handlers, map content, PresentBackend draw |
 | **scene** | Tile grid, cube SoA, optional `World*`, generation, hook bits | Event ring, dirty API, collision bake, camera, fb draw |
-| **bus** | Frame ring + phase dispatch (`EventBus` / `BusRunner`) | SDL poll (demo `Platform`) |
+| **bus** | Frame ring + phase dispatch (`EventBus` / `BusRunner`) | SDL poll (stock: `platform_sdl`) |
 | **level** | Mutate/query walls, dirty + applied gen, `level_seed_room` / `level_load` | Tile storage (`scene`), bodies (`physics`), demo maps |
 | **physics** | Tile AABB/circle resolve, wall grid bake (`PhysicsBackend`) | Player intent (nav), editor clicks (mapui) |
 | **nav** | WASD sticky keys, floor pose, dir/plane/pitch, r3d bind | Mouse look polarity (look), mouse lock (mapui) |
 | **look** | Relative mouse → yaw/pitch + clamp (`LookController`) | Movement; map-open gating (demo/mapui) |
-| **graphics** | Soft ARGB fb, DDA 3D / full-frame 2D (`PresentBackend`) | Corner map overlay (mapui), SDL upload (demo) |
+| **graphics** | Soft ARGB fb, DDA 3D / full-frame 2D (`PresentBackend`) | Corner map overlay (mapui), SDL upload (`platform_sdl`) |
 | **mapui** | M overlay, mouse-lock policy, click create/destroy | Full-frame 2D view (`gfx` `GFX_VIEW_2D`) |
 
 **Scene hooks** (`SCENE_HOOK_EVENTS|PHYSICS|LEVEL|GRAPHICS`) are bit + optional `ud`. Hook gates inside `scene` are no-ops so packages avoid import cycles; the demo calls the sibling package when the bit is set.
@@ -42,7 +47,7 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 ```mermaid
 sequenceDiagram
-  participant SDL as SdlPlatform
+  participant SDL as platform_sdl.SdlPlatform
   participant Bus as engine.bus
   participant Runner as DemoBusRunner
   participant Nav as engine.nav
@@ -74,18 +79,18 @@ sequenceDiagram
   Bus->>Bus: frame_end (clear ring)
 ```
 
-After `app_frame`, the demo syncs `win.set_relative_mouse` from `mapui_wants_mouse_lock()` and uploads `gfx_fb` to an SDL streaming texture.
+After `app_frame`, the demo calls `sdl_shell_sync_mouse` from `mapui_wants_mouse_lock()` and `sdl_shell_present` to upload `gfx_fb`.
 
 ```
 ASCII (same story):
 
-  SDL poll ──push──► bus ring ──dispatch INPUT──► nav / look / mapui
+  SdlPlatform ──push──► bus ring ──dispatch INPUT──► nav / look / mapui
                          │
   SIM: tick + phys_step + nav_step? + level_rebuild ──► phys_rebuild
                          │
   PRESENT: gfx_present (DDA|2D) ──► mapui_draw overlay ──► bus_clear
                          │
-  demo: mouse lock sync + texture.update(gfx_fb) + present
+  SdlShell: mouse lock sync + texture.update(gfx_fb) + present
 ```
 
 ---
@@ -140,7 +145,7 @@ flowchart TB
   Tiles2D[gfx_draw_tiles_2d full frame]
   Fb[gfx ARGB fb + depth]
   Overlay[mapui_draw corner panel]
-  SDL[demo texture.update + Renderer.present]
+  SDL[SdlShell present]
 
   Cam --> DDA
   Hook -->|yes| View
@@ -154,6 +159,8 @@ flowchart TB
 
 | Seam | Stock | Notes |
 |---|---|---|
+| `Platform` | `platform_sdl.SdlPlatform` | SDL poll → `bus_push_*`; relative drain via `plat_set_rel_drain` / `sdl_shell_sync_mouse`. |
+| Soft present | `platform_sdl.SdlShell` | Window + streaming texture; `sdl_shell_present` uploads soft ARGB fb. |
 | `PresentBackend` | `CpuPresent` / `VulkanPresent` | `begin_frame` / `present_2d` / `present_3d` / `end_frame`. Free helpers `gfx_begin_frame` / `gfx_end_frame` remain for non-iface call sites. |
 | `GraphicsBackend` | `SoftGraphics` → `gfx_present` | Hot path prefers `gfx_dispatch_present` (iface cast optional). |
 | Backend kind | `GFX_BACKEND_CPU` \| `VULKAN` | Vulkan-shaped stub still soft-draws until a real GPU bind. |
@@ -209,6 +216,7 @@ Bus event payloads (INPUT):
 
 | Interface | Package | Stock impl | Wired in hybrid_demo |
 |---|---|---|---|
+| `Platform` | platform_sdl | `SdlPlatform` | `sdl_platform` + `SdlShell` |
 | `EventBus` + `BusRunner` | bus | `DefaultBus` | cast + `DemoBusRunner` |
 | `LevelRunner` | level | `LevelNopRunner` / `PhysLevelRunner` | `DemoLevelRunner` → `phys_rebuild` |
 | `PhysicsBackend` | physics | `TilePhysics` | cast smoke |
@@ -235,12 +243,14 @@ Content replaceability: demos own grids via `level_load` / `level_seed_room` + l
 
 ## Caller wiring checklist (`hybrid_demo`)
 
-1. `app_init` / `bus_init` / `world_init` / `scene_init`
-2. `phys_init` / `gfx_init` / `mapui_init` / `look_init` (+ sens / clamp / default pitch / palettes / cube half)
-3. `hybrid_seed_scene` (demo map + cubes); `phys_rebuild`
-4. `nav_init` + speed/radius/FOV/eye + `nav_bind_keys` + `look_apply_default_pitch` + `nav_bind_camera`
-5. `scene_set_hook` for EVENTS / PHYSICS / LEVEL / GRAPHICS
-6. PhaseQueue: POLL / SIM / PRESENT → `DemoRunner`
-7. Loop: `app_frame` → mouse-lock sync → present fb
+1. `fs_init` / `fs_set_content_root` / `fs_ensure_user_root` (demo-owned roots)
+2. `app_init` / `bus_init` / `world_init` / `scene_init`
+3. `phys_init` / `gfx_init` / `mapui_init` / `look_init` (+ sens / clamp / default pitch / palettes / cube half)
+4. `hybrid_seed_scene` (demo map + cubes); `phys_rebuild`
+5. `nav_init` + speed/radius/FOV/eye + `nav_bind_keys` + `look_apply_default_pitch` + `nav_bind_camera`
+6. `scene_set_hook` for EVENTS / PHYSICS / LEVEL / GRAPHICS
+7. PhaseQueue: POLL / SIM / PRESENT → `DemoRunner`
+8. `plat_sdl_init_video` / `sdl_shell_open` / `sdl_platform`
+9. Loop: `app_frame` → `sdl_shell_sync_mouse` → `sdl_shell_present`
 
 See package file headers under `engine/*/…jog` for public API notes that match this map.

@@ -1,0 +1,231 @@
+// Stock SDL Platform + soft-FB present glue (offline Must M4).
+// Package: engine.platform_sdl — cut demo window/texture/mouse boilerplate.
+//
+// Keeps engine.core.Platform replaceable: SdlPlatform is the stock impl that
+// polls SDL → engine.bus (KEY / MOUSE / MOUSE_MOVE / QUIT). Demos configure
+// window size/title and soft fb size; relative-mouse drain is gated by
+// plat_set_rel_drain (typically synced from mapui_wants_mouse_lock).
+// Soft present: SdlShell owns Window + Renderer + streaming Texture and
+// uploads an ARGB soft fb each frame.
+//
+// Does not own game content or bus handlers (JOG-268). Escape → quit is a
+// stock convenience; demos may still push QUIT themselves.
+
+import jog_sdl.sdl
+import jog_engine.engine.core
+import jog_engine.engine.bus
+
+object Plat {
+    // 1 → drain GetRelativeMouseDelta into BUS_EV_MOUSE_MOVE during poll.
+    rel_drain: i64
+}
+
+fn plat_set_rel_drain(on: i64) {
+    if (on != 0) {
+        Plat.rel_drain = 1
+    } else {
+        Plat.rel_drain = 0
+    }
+}
+
+fn plat_rel_drain(): i64 {
+    return Plat.rel_drain
+}
+
+fn plat_sdl_init_video(): i64 {
+    if Init(InitFlag.Video) != null {
+        return 0
+    }
+    return 1
+}
+
+fn plat_sdl_quit() {
+    Quit()
+}
+
+// Soft-FB window shell: streaming texture sized to the CPU present buffer.
+struct SdlShell {
+    win: Window
+    ren: Renderer
+    tex: Texture
+    win_w: i32
+    win_h: i32
+    fb_w: i32
+    fb_h: i32
+    mouse_lock: i64
+    ready: i64
+}
+
+fn sdl_shell_empty(): SdlShell {
+    // Zero-init: Window/Renderer/Texture private ptrs stay null (cannot name private fields here).
+    var shell: SdlShell
+    return shell
+}
+
+// Create window + renderer + streaming texture. Caller must plat_sdl_init_video first.
+fn sdl_shell_open(title: str, win_w: i32, win_h: i32, fb_w: i32, fb_h: i32): SdlShell {
+    var shell = sdl_shell_empty()
+    if (win_w < 1 || win_h < 1 || fb_w < 1 || fb_h < 1) {
+        return shell
+    }
+    val (win, win_err) = CreateWindow(title, win_w, win_h, WindowFlag.Resizable)
+    if (win_err != null || !win.ok()) {
+        return shell
+    }
+    val (ren, ren_err) = win.create_renderer()
+    if (ren_err != null || !ren.ok()) {
+        win.destroy()
+        return shell
+    }
+    val (tex, tex_err) = ren.create_streaming_texture(fb_w, fb_h)
+    if (tex_err != null || !tex.ok()) {
+        ren.destroy()
+        win.destroy()
+        return shell
+    }
+    shell.win = win
+    shell.ren = ren
+    shell.tex = tex
+    shell.win_w = win_w
+    shell.win_h = win_h
+    shell.fb_w = fb_w
+    shell.fb_h = fb_h
+    shell.mouse_lock = 0
+    shell.ready = 1
+    return shell
+}
+
+fn sdl_shell_ok(shell: *SdlShell): i64 {
+    if (shell == null) {
+        return 0
+    }
+    return shell.ready
+}
+
+// Upload soft ARGB fb (or clear-only when pixels empty/null ptr) and present.
+fn sdl_shell_present(shell: *SdlShell, pixels: []u8, clear_r: u8, clear_g: u8, clear_b: u8, clear_a: u8) {
+    if (shell == null || shell.ready == 0) {
+        return
+    }
+    shell.ren.set_draw_color(color(clear_r, clear_g, clear_b, clear_a))
+    shell.ren.clear()
+    if (pixels.ptr != null && pixels.len > 0) {
+        shell.tex.update(pixels)
+        shell.ren.draw_texture(shell.tex)
+    }
+    shell.ren.present()
+}
+
+// Apply relative-mouse lock on the window and gate Platform relative drain.
+fn sdl_shell_sync_mouse(shell: *SdlShell, want_lock: i64) {
+    if (shell == null || shell.ready == 0) {
+        return
+    }
+    var on: i64 = 0
+    if (want_lock != 0) {
+        on = 1
+    }
+    if (on != shell.mouse_lock) {
+        if (on != 0) {
+            shell.win.set_relative_mouse(true)
+        } else {
+            shell.win.set_relative_mouse(false)
+        }
+        shell.mouse_lock = on
+    }
+    plat_set_rel_drain(on)
+}
+
+fn sdl_shell_flush_rel_mouse() {
+    GetRelativeMouseDelta()
+}
+
+fn sdl_shell_close(shell: *SdlShell) {
+    if (shell == null) {
+        return
+    }
+    if (shell.ready != 0) {
+        shell.win.set_relative_mouse(false)
+        shell.tex.destroy()
+        shell.ren.destroy()
+        shell.win.destroy()
+    }
+    shell.ready = 0
+    shell.mouse_lock = 0
+    plat_set_rel_drain(0)
+}
+
+// Stock Platform: SDL events → bus_push_*. ignore_device_rel=1 skips hardware
+// relative deltas (smoke drives look via bus only).
+struct SdlPlatform {
+    ev: EventBuf
+    quit: i64
+    win_w: i64
+    win_h: i64
+    fb_w: i64
+    fb_h: i64
+    ignore_device_rel: i64
+}
+
+fn sdl_platform(win_w: i64, win_h: i64, fb_w: i64, fb_h: i64, ignore_device_rel: i64): SdlPlatform {
+    return SdlPlatform(
+        ev: make_event_buf(),
+        quit: 0,
+        win_w: win_w,
+        win_h: win_h,
+        fb_w: fb_w,
+        fb_h: fb_h,
+        ignore_device_rel: ignore_device_rel
+    )
+}
+
+fn *SdlPlatform.poll_events() {
+    while (self.ev.poll()) {
+        val kind = self.ev.kind()
+        if (kind == EventTypeId.Quit || kind == EventTypeId.WindowCloseRequested) {
+            self.quit = 1
+            bus_push_quit()
+        }
+        if (kind == EventTypeId.KeyDown) {
+            val sc = self.ev.scancode()
+            bus_push_key(sc as i64, 1)
+            if (sc == Scancode.Escape) {
+                self.quit = 1
+                bus_push_quit()
+            }
+        }
+        if (kind == EventTypeId.KeyUp) {
+            bus_push_key(self.ev.scancode() as i64, 0)
+        }
+        if (kind == EventTypeId.MouseButtonDown || kind == EventTypeId.MouseButtonUp) {
+            var down: i64 = 0
+            if (kind == EventTypeId.MouseButtonDown) {
+                down = 1
+            }
+            // Window pixels → soft FB space for map hit-testing.
+            val wx = self.ev.mouse_x() as i64
+            val wy = self.ev.mouse_y() as i64
+            var fx = wx
+            var fy = wy
+            if (self.win_w > 0 && self.win_h > 0) {
+                fx = (wx * self.fb_w) / self.win_w
+                fy = (wy * self.fb_h) / self.win_h
+            }
+            bus_push_mouse(fx, fy, self.ev.mouse_button(), down)
+        }
+    }
+    // Relative look while drain enabled. Smoke sets ignore_device_rel so
+    // grab flush / OS deltas cannot spin facing.
+    if (Plat.rel_drain != 0 && self.ignore_device_rel == 0) {
+        val mouse = GetRelativeMouseDelta()
+        val dx = mouse.x as i64
+        val dy = mouse.y as i64
+        if (dx != 0 || dy != 0) {
+            bus_push_mouse_move(dx, dy)
+        }
+    }
+}
+
+fn *SdlPlatform.should_quit(): i64 {
+    return self.quit
+}

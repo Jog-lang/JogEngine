@@ -20,7 +20,8 @@ interface struct System {
     fn tick(world: *World, dt: f64)
 }
 
-// Demo-owned window/input. Core does not import JogSDL for polling.
+// Window/input seam. Stock SDL → bus impl: engine.platform_sdl.SdlPlatform.
+// Core does not import JogSDL for polling.
 interface struct Platform {
     fn poll_events()
     fn should_quit(): i64

@@ -1,5 +1,5 @@
 // App frame runner: clock → core_begin_frame → POLL → SIM steps → JOBS+drain → msg → PRESENT.
-// Platform poll stays demo-owned (Platform iface).
+// Platform poll is an iface; stock SDL impl lives in engine.platform_sdl.
 
 import jog_engine.engine.core
 import jog_engine.engine.time
