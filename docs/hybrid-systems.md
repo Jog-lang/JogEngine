@@ -8,7 +8,7 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) via `engine.hybrid` register |
 | Offline shell | `engine.fs` + `platform_sdl` + `assets` registry (+ debug hot-reload) + JPK1 pack stack (base + L3 overlays) + JLV1 level blobs + JPF1 prefabs + action map + audio clips + persist blobs + soft-FB UI kit + hybrid register |
-| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad |
+| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); gamepad |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
@@ -42,7 +42,9 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Offline L2:** Debug hot-reload for assets (Raylib-style). `engine.assets` keeps a loose-content fingerprint (`mtime` stamp) per live RAW/PPM handle; `assets_debug_hot_reload(1)` gates `assets_hot_reload_poll`, which reloads changed files in place (same handle, gen bump) and cancels in-flight async PPM via IO generation when the path matches. `assets_debug_bump_mtime` / `assets_reload` cover simulated stamp bumps and explicit reload. Content-relative mesh loads (`mesh_load_content`) track the same stamp/gen on the mesh singleton and participate in the same poll. Pack-mounted entries are immutable (stamp watches `fs` content root only). Release leaves hot-reload off. `hybrid_demo` smoke rewrites `content/smoke-l2.ppm` / `.obj`, proves file-change + bump + cancel.
 
-**Offline L3 (mod/DLC):** See M2/M6 + L3 note above — stacked JPK1 overlays; no L4 in this slice.
+**Offline L3 (mod/DLC):** See M2/M6 + L3 note above — stacked JPK1 overlays.
+
+**Offline L4:** Archetype-style SoA on `engine.world` (Bevy-shaped evolution without ClassDB/reflection). Component-mask bits (`COMP_TRANSFORM2` / `COMP_TRANSFORM3` / `COMP_VELOCITY2` / `COMP_HEALTH` / `COMP_TAG`) group entities into exact-mask tables (`ARCH_CAP`). `world_spawn(mask)` / `world_despawn`; query via `world_arch_matches` / `world_query_count` / `world_query_nth` (superset). Existing `world_create` stays mask-less compatible; Transform2/3 SoA columns unchanged. Generic velocity/health/tag SoA hosted for demos. `hybrid_demo` smoke spawns distinct masks and iterates matching archetypes. L5–L7 won't implement.
 
 ---
 
@@ -53,6 +55,7 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 | **fs** | Content/user roots; open/write/exists helpers | Registry handles, save schema |
 | **assets** | Multi-handle registry + JPK1 pack stack (base + overlays) + tex/mesh helpers + debug hot-reload | Demo content layout; cook tools (`scripts/cook-*`); zip/PCK; release hot-reload |
 | **platform_sdl** | Stock `SdlPlatform` + `SdlShell` soft present / mouse lock | Bus handlers, map content, PresentBackend draw |
+| **world** | Entity id+gen, Transform2/3 SoA, L4 archetype mask tables + spawn/query | ClassDB/reflection ECS; dynamic component add/remove beyond respawn |
 | **scene** | Tile grid, cube SoA, optional `World*`, generation, hook bits, JLV1 blob + reset, JPF1 prefab instantiate | Event ring, dirty API, collision bake, camera, fb draw |
 | **bus** | Frame ring + phase dispatch (`EventBus` / `BusRunner`) | SDL poll (stock: `platform_sdl`) |
 | **level** | Mutate/query walls, dirty + applied gen, seed/load, JLV1 file save/load | Tile storage (`scene`), bodies (`physics`), demo maps |

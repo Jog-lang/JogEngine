@@ -228,6 +228,128 @@ fn smoke_prefab(s: *Scene, w: *World): i64 {
     return 1
 }
 
+// Prove L4: distinct component-mask archetypes + query by mask (superset).
+fn smoke_archetypes(w: *World): i64 {
+    if (w == null) {
+        return 0
+    }
+    val live0 = world_live_count(w)
+    val arch0 = world_arch_n(w)
+    val mask_mover = COMP_TRANSFORM2 + COMP_VELOCITY2
+    val mask_pawn = COMP_TRANSFORM3 + COMP_HEALTH
+    val mask_hybrid = COMP_TRANSFORM2 + COMP_TRANSFORM3 + COMP_TAG
+
+    val a = world_spawn(w, mask_mover)
+    val b = world_spawn(w, mask_pawn)
+    val c = world_spawn(w, mask_hybrid)
+    if (a < 0 || b < 0 || c < 0) {
+        return 0
+    }
+    if (a == b || b == c || a == c) {
+        return 0
+    }
+    if (world_mask(w, a) != mask_mover || world_mask(w, b) != mask_pawn) {
+        return 0
+    }
+    if (world_mask(w, c) != mask_hybrid) {
+        return 0
+    }
+    // Three new exact-mask tables (create-only entities stay off the directory).
+    if (world_arch_n(w) != arch0 + 3) {
+        return 0
+    }
+    world_set_transform2(w, a, 1.0, 2.0, 0.0)
+    world_set_velocity2(w, a, 0.5, 0.0 - 0.25)
+    world_set_transform3(w, b, 3.0, 4.0, 5.0, 0.1, 0.0)
+    world_set_health(w, b, 100)
+    world_set_transform2(w, c, 7.0, 8.0, 0.0)
+    world_set_transform3(w, c, 9.0, 10.0, 11.0, 0.0, 0.2)
+    world_set_tag(w, c, 42)
+
+    if (world_get_velocity2_x(w, a) != 0.5) {
+        return 0
+    }
+    if (world_get_health(w, b) != 100) {
+        return 0
+    }
+    if (world_get_tag(w, c) != 42) {
+        return 0
+    }
+
+    // Query TRANSFORM2 → mover + hybrid (not pawn).
+    if (world_query_count(w, COMP_TRANSFORM2) != 2) {
+        return 0
+    }
+    // Query TRANSFORM3 → pawn + hybrid.
+    if (world_query_count(w, COMP_TRANSFORM3) != 2) {
+        return 0
+    }
+    // Query TRANSFORM2|VELOCITY2 → mover only.
+    if (world_query_count(w, mask_mover) != 1) {
+        return 0
+    }
+    if (world_query_nth(w, mask_mover, 0) != a) {
+        return 0
+    }
+    // Query TRANSFORM2|TRANSFORM3 → hybrid only.
+    if (world_query_count(w, COMP_TRANSFORM2 + COMP_TRANSFORM3) != 1) {
+        return 0
+    }
+    if (world_query_nth(w, COMP_TRANSFORM2 + COMP_TRANSFORM3, 0) != c) {
+        return 0
+    }
+
+    // Iterate matching archetypes: every TRANSFORM2 entity has t2 storage.
+    var seen_t2: i64 = 0
+    var ai: i64 = 0
+    while (ai < world_arch_n(w)) {
+        if (world_arch_matches(w, ai, COMP_TRANSFORM2) != 0) {
+            var row: i64 = 0
+            val n = world_arch_len(w, ai)
+            while (row < n) {
+                val id = world_arch_entity(w, ai, row)
+                if (id == a || id == c) {
+                    seen_t2 = seen_t2 + 1
+                }
+                row = row + 1
+            }
+        }
+        ai = ai + 1
+    }
+    if (seen_t2 != 2) {
+        return 0
+    }
+
+    // Despawn one archetype member; query shrinks; create-compat path still works.
+    world_despawn(w, a)
+    if (world_alive(w, a) != 0) {
+        return 0
+    }
+    if (world_query_count(w, COMP_TRANSFORM2) != 1) {
+        return 0
+    }
+    if (world_query_nth(w, COMP_TRANSFORM2, 0) != c) {
+        return 0
+    }
+    val plain = world_create(w)
+    if (plain < 0 || world_mask(w, plain) != 0) {
+        return 0
+    }
+    world_set_transform2(w, plain, 0.0, 0.0, 0.0)
+    // Mask-less create does not enter archetype tables / queries.
+    if (world_query_count(w, COMP_TRANSFORM2) != 1) {
+        return 0
+    }
+
+    world_despawn(w, b)
+    world_despawn(w, c)
+    world_despawn(w, plain)
+    if (world_live_count(w) != live0) {
+        return 0
+    }
+    return 1
+}
+
 // Prove M3/S3: JLV1 save under user root → scene reset → load + phys rebuild.
 fn smoke_level_blob(s: *Scene): i64 {
     if (scene_ok(s) == 0) {
@@ -992,7 +1114,18 @@ fn empty_world(): World {
         t3_y: null,
         t3_z: null,
         t3_yaw: null,
-        t3_pitch: null
+        t3_pitch: null,
+        e_mask: null,
+        e_arch: null,
+        e_row: null,
+        vel_x: null,
+        vel_y: null,
+        health: null,
+        tag: null,
+        arch_n: 0,
+        a_mask: null,
+        a_count: null,
+        a_ents: null
     )
 }
 
@@ -1271,6 +1404,10 @@ fn main() {
         // L1 prefab instantiate (adds cubes + World ents; ids stable across destroy).
         if (smoke_prefab(&scene, &world) == 0) {
             panic("hybrid_demo prefab instantiate failed\n")
+        }
+        // L4 archetype SoA: distinct masks + query/iterate matching tables.
+        if (smoke_archetypes(&world) == 0) {
+            panic("hybrid_demo archetype SoA failed\n")
         }
         // Re-pose after resolve smoke (which may leave phys_out dirty).
         nav_set_pose(1.5, 2.5, 0.0 - 1.0, 0.0)

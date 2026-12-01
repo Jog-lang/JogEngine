@@ -1,11 +1,23 @@
-// Minimal entity store — not an ECS. Id + generation, create/destroy/alive,
-// plus Transform2 / Transform3 SoA slots (milli-units, collision-style).
+// Entity store + archetype-style SoA hosting (offline Later L4).
+// Id + generation, create/destroy/alive, Transform2/3 SoA (milli-units),
+// plus component-mask archetypes: spawn/despawn, query by mask.
+// Hand-written free procs — no ClassDB / reflection / Bevy clone.
+// world_create stays mask-less compatible; world_spawn joins an archetype.
 
 import std.bytes
 
 val MILLI_SCALE: f64 = 1000.0
 
 val WORLD_DEFAULT_CAP: i64 = 256
+// Max distinct component masks (archetype tables).
+val ARCH_CAP: i64 = 32
+
+// Built-in component bits (games OR more bits as needed; engine hosts a few SoA columns).
+val COMP_TRANSFORM2: i64 = 1
+val COMP_TRANSFORM3: i64 = 2
+val COMP_VELOCITY2: i64 = 4
+val COMP_HEALTH: i64 = 8
+val COMP_TAG: i64 = 16
 
 struct World {
     cap: i64
@@ -20,6 +32,20 @@ struct World {
     t3_z: *byte
     t3_yaw: *byte
     t3_pitch: *byte
+    // Per-entity archetype membership (mask 0 / create → arch = -1).
+    e_mask: *byte
+    e_arch: *byte
+    e_row: *byte
+    // Optional generic component SoA (meaningful when mask bit set).
+    vel_x: *byte
+    vel_y: *byte
+    health: *byte
+    tag: *byte
+    // Archetype directory (exact-mask tables; dense entity-id lists).
+    arch_n: i64
+    a_mask: *byte
+    a_count: *byte
+    a_ents: *byte
 }
 
 fn world_poke64(p: *byte, i: i64, v: i64) {
@@ -51,6 +77,7 @@ fn world_init(w: *World, cap: i64): i64 {
     }
     w.cap = c
     w.live = 0
+    w.arch_n = 0
     w.gen = alloc(c * 8)
     w.alive = alloc(c * 8)
     w.t2_x = alloc(c * 8)
@@ -61,10 +88,29 @@ fn world_init(w: *World, cap: i64): i64 {
     w.t3_z = alloc(c * 8)
     w.t3_yaw = alloc(c * 8)
     w.t3_pitch = alloc(c * 8)
+    w.e_mask = alloc(c * 8)
+    w.e_arch = alloc(c * 8)
+    w.e_row = alloc(c * 8)
+    w.vel_x = alloc(c * 8)
+    w.vel_y = alloc(c * 8)
+    w.health = alloc(c * 8)
+    w.tag = alloc(c * 8)
+    w.a_mask = alloc(ARCH_CAP * 8)
+    w.a_count = alloc(ARCH_CAP * 8)
+    w.a_ents = alloc(ARCH_CAP * c * 8)
     if (w.gen == null || w.alive == null || w.t2_x == null || w.t2_y == null || w.t2_rot == null) {
         return 0
     }
     if (w.t3_x == null || w.t3_y == null || w.t3_z == null || w.t3_yaw == null || w.t3_pitch == null) {
+        return 0
+    }
+    if (w.e_mask == null || w.e_arch == null || w.e_row == null) {
+        return 0
+    }
+    if (w.vel_x == null || w.vel_y == null || w.health == null || w.tag == null) {
+        return 0
+    }
+    if (w.a_mask == null || w.a_count == null || w.a_ents == null) {
         return 0
     }
     var i: i64 = 0
@@ -79,7 +125,20 @@ fn world_init(w: *World, cap: i64): i64 {
         world_pokef(w.t3_z, i, 0.0)
         world_pokef(w.t3_yaw, i, 0.0)
         world_pokef(w.t3_pitch, i, 0.0)
+        world_poke64(w.e_mask, i, 0)
+        world_poke64(w.e_arch, i, 0 - 1)
+        world_poke64(w.e_row, i, 0)
+        world_pokef(w.vel_x, i, 0.0)
+        world_pokef(w.vel_y, i, 0.0)
+        world_poke64(w.health, i, 0)
+        world_poke64(w.tag, i, 0)
         i = i + 1
+    }
+    var a: i64 = 0
+    while (a < ARCH_CAP) {
+        world_poke64(w.a_mask, a, 0)
+        world_poke64(w.a_count, a, 0)
+        a = a + 1
     }
     return 1
 }
@@ -92,18 +151,57 @@ fn world_cap(w: *World): i64 {
     return w.cap
 }
 
-// Returns entity id (slot) or -1 on full.
+fn world_arch_n(w: *World): i64 {
+    return w.arch_n
+}
+
+// Returns entity id (slot) or -1 on full. Mask-less (no archetype row).
 fn world_create(w: *World): i64 {
     var i: i64 = 0
     while (i < w.cap) {
         if (world_peek64(w.alive, i) == 0) {
             world_poke64(w.alive, i, 1)
+            world_poke64(w.e_mask, i, 0)
+            world_poke64(w.e_arch, i, 0 - 1)
+            world_poke64(w.e_row, i, 0)
             w.live = w.live + 1
             return i
         }
         i = i + 1
     }
     return 0 - 1
+}
+
+fn world_arch_remove(w: *World, id: i64) {
+    if (w == null || id < 0 || id >= w.cap) {
+        return
+    }
+    val ai = world_peek64(w.e_arch, id)
+    if (ai < 0 || ai >= w.arch_n) {
+        world_poke64(w.e_arch, id, 0 - 1)
+        world_poke64(w.e_row, id, 0)
+        world_poke64(w.e_mask, id, 0)
+        return
+    }
+    val row = world_peek64(w.e_row, id)
+    val count = world_peek64(w.a_count, ai)
+    if (count <= 0 || row < 0 || row >= count) {
+        world_poke64(w.e_arch, id, 0 - 1)
+        world_poke64(w.e_row, id, 0)
+        world_poke64(w.e_mask, id, 0)
+        return
+    }
+    val last = count - 1
+    val base = ai * w.cap
+    if (row != last) {
+        val last_id = world_peek64(w.a_ents, base + last)
+        world_poke64(w.a_ents, base + row, last_id)
+        world_poke64(w.e_row, last_id, row)
+    }
+    world_poke64(w.a_count, ai, last)
+    world_poke64(w.e_arch, id, 0 - 1)
+    world_poke64(w.e_row, id, 0)
+    world_poke64(w.e_mask, id, 0)
 }
 
 fn world_destroy(w: *World, id: i64) {
@@ -113,6 +211,7 @@ fn world_destroy(w: *World, id: i64) {
     if (world_peek64(w.alive, id) == 0) {
         return
     }
+    world_arch_remove(w, id)
     world_poke64(w.alive, id, 0)
     val g = world_peek64(w.gen, id) + 1
     world_poke64(w.gen, id, g)
@@ -131,6 +230,14 @@ fn world_clear(w: *World) {
         }
         i = i + 1
     }
+    // Drop empty archetype directory (masks reusable on next spawn).
+    w.arch_n = 0
+    var a: i64 = 0
+    while (a < ARCH_CAP) {
+        world_poke64(w.a_mask, a, 0)
+        world_poke64(w.a_count, a, 0)
+        a = a + 1
+    }
 }
 
 fn world_alive(w: *World, id: i64): i64 {
@@ -145,6 +252,13 @@ fn world_generation(w: *World, id: i64): i64 {
         return 0
     }
     return world_peek64(w.gen, id)
+}
+
+fn world_mask(w: *World, id: i64): i64 {
+    if (world_alive(w, id) == 0) {
+        return 0
+    }
+    return world_peek64(w.e_mask, id)
 }
 
 fn world_set_transform2(w: *World, id: i64, x: f64, y: f64, rot: f64) {
