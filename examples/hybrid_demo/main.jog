@@ -2,14 +2,14 @@
 // Proof shell for the hybrid 2D/3D stack (not Dust2). Wires replaceable seams with stock impls.
 // Offline M1–M6/S3 + M5 + S1–S6 + L1–L2: fs roots, SDL shell, assets/JPK, JLV1 blobs, action map,
 // audio clips, persist, soft-FB UI kit, hybrid_register, cook, JPF1 prefab, debug asset hot-reload.
-// Demo still owns map/prop/prefab content + key binds + save schema + UI labels (JOG-268).
+// Demo owns map/prop/prefab content + key binds + save schema + UI labels + GPU assets (JOG-268).
 //
 // Frame (via engine.app PhaseQueue + engine.hybrid):
 //   POLL  — SdlPlatform → bus_push_*; INPUT (KEY→input+nav/mapui poll, MOVE→look, MOUSE→click)
 //   SIM   — tick bus; phys_step; nav_step (if map closed); level_rebuild → phys_rebuild
-//   PRESENT — gfx_present (CPU DDA/2D) then mapui_draw overlay; bus frame_end
-// After app_frame: sdl_shell_sync_mouse + sdl_shell_present (soft fb → streaming texture).
-// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD wall walk + look clamp + map click-edit + DDA + fs).
+//   PRESENT — gfx_present (Vulkan wall meshes when GPU ready, else CPU DDA/2D) + mapui overlay
+// After app_frame: sdl_shell_sync_mouse; soft present (CPU) or swapchain already presented (GPU).
+// Smoke: JOGENGINE_HYBRID_SMOKE=1 (CPU oracle). Interactive: JOGENGINE_PRESENT=gpu|vulkan for walls.
 import std.c
 import std.os
 import std.io
@@ -37,13 +37,13 @@ import jog_engine.engine.persist
 import jog_engine.engine.render2d
 import jog_engine.engine.render3d
 
-val WIN_W: i32 = 640
-val WIN_H: i32 = 400
-val FB_W: i64 = 160
-val FB_H: i64 = 100
-val FB_W32: i32 = 160
-val FB_H32: i32 = 100
-val FB_BYTES: u64 = 64000
+val WIN_W: i32 = 1280
+val WIN_H: i32 = 720
+val FB_W: i64 = 320
+val FB_H: i64 = 180
+val FB_W32: i32 = 320
+val FB_H32: i32 = 180
+val FB_BYTES: u64 = 230400
 val SMOKE_FRAMES: i64 = 30
 var g_scene: *Scene = null
 var g_world: *World = null
@@ -60,9 +60,33 @@ var level_rebuild_hits: i64 = 0
 var smoke_map_pushed: i64 = 0
 var smoke_click_pushed: i64 = 0
 var smoke_look_pushed: i64 = 0
+var g_use_gpu: i64 = 0
 
 fn wants_smoke(): i64 {
     val (v, ok) = os.env("JOGENGINE_HYBRID_SMOKE")
+    if (!ok) {
+        return 0
+    }
+    if (v == "1" || v == "true") {
+        return 1
+    }
+    return 0
+}
+
+fn wants_gpu(): i64 {
+    val (v, ok) = os.env("JOGENGINE_PRESENT")
+    if (!ok) {
+        return 0
+    }
+    if (v == "gpu" || v == "vulkan") {
+        return 1
+    }
+    return 0
+}
+
+// Short GPU wall-mesh smoke (separate from CPU oracle JOGENGINE_HYBRID_SMOKE).
+fn wants_gpu_smoke(): i64 {
+    val (v, ok) = os.env("JOGENGINE_HYBRID_GPU_SMOKE")
     if (!ok) {
         return 0
     }
@@ -1073,15 +1097,16 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
             smoke_map_pushed = 2
         }
         // Smoke click-edit: place then destroy at tile (6,6) via bus mouse (fb space).
+        // MapUi layout origin/cell: 12,12,8 → tile (6,6) ≈ (62,62).
         if (smoke_click_pushed == 0 && smoke_map_pushed >= 2 && poll_hits >= 14) {
-            val cx = 8 + 6 * 5 + 2
-            val cy = 8 + 6 * 5 + 2
+            val cx = 12 + 6 * 8 + 2
+            val cy = 12 + 6 * 8 + 2
             bus_push_mouse(cx, cy, HYBRID_MOUSE_BTN_LEFT, 1)
             smoke_click_pushed = 1
         }
         if (smoke_click_pushed == 1 && poll_hits >= 16) {
-            val cx = 8 + 6 * 5 + 2
-            val cy = 8 + 6 * 5 + 2
+            val cx = 12 + 6 * 8 + 2
+            val cy = 12 + 6 * 8 + 2
             bus_push_mouse(cx, cy, HYBRID_MOUSE_BTN_LEFT, 1)
             smoke_click_pushed = 2
         }
@@ -1265,8 +1290,8 @@ fn main() {
     Input.bind(ACTION_STRAFE_RIGHT, Scancode.D as i64)
     Input.bind(ACTION_TOGGLE_MAP, Scancode.M as i64)
     Input.set_mode(INPUT_MODE_PLAY)
-    // 16×16 map @ 5px → 80×80 panel fits in 160×100 fb.
-    MapUi.set_layout(8, 8, 5)
+    // 16×16 map @ 8px → 128×128 panel fits in 320×180 fb.
+    MapUi.set_layout(12, 12, 8)
     MapUi.set_palette(MAPUI_WALL_ARGB, MAPUI_FLOOR_ARGB, MAPUI_EMPTY_ARGB, MAPUI_PLAYER_ARGB, MAPUI_PANEL_ARGB, MAPUI_BORDER_ARGB)
     Gfx.set_cube_half(0.28)
     Gfx.set_palette_3d(GFX_CLEAR_ARGB, GFX_FLOOR_ARGB, GFX_WALL0_ARGB, GFX_WALL1_ARGB)
@@ -1315,12 +1340,57 @@ fn main() {
     if (Plat.sdl_init_video() == 0) {
         panic("hybrid_demo SDL Init failed\n")
     }
-    var shell = sdl_shell_open(c"JogEngine hybrid_demo", WIN_W, WIN_H, FB_W32, FB_H32)
-    if (sdl_shell_ok(&shell) == 0) {
-        panic("hybrid_demo sdl_shell_open failed\n")
-    }
 
-    Gfx.set_backend(GFX_BACKEND_CPU)
+    // CPU oracle smoke stays soft. GPU smoke / interactive uses Vulkan wall meshes.
+    val gpu_smoke = wants_gpu_smoke()
+    var want_gpu = wants_gpu()
+    if (gpu_smoke != 0) {
+        want_gpu = 1
+    }
+    if (smoke != 0) {
+        want_gpu = 0
+    }
+    var shell = sdl_shell_empty()
+    g_use_gpu = 0
+    if (want_gpu != 0) {
+        // SDL_GPU ClaimWindow cannot share a Renderer — window-only shell.
+        shell = sdl_shell_open_gpu(c"JogEngine hybrid_demo", WIN_W, WIN_H)
+        if (sdl_shell_ok(&shell) == 0) {
+            panic("hybrid_demo sdl_shell_open_gpu failed\n")
+        }
+        val win_ptr = sdl_shell_window_ptr(&shell)
+        if (r3d_gpu_init_at(win_ptr, 1, c"assets/mesh.vert.spv", c"assets/mesh.frag.spv") != 0) {
+            if (r3d_gpu_upload_atlas_ppm(c"assets/wall_atlas.ppm") != 0) {
+                if (r3d_gpu_upload_walls_from_scene(&scene, 0.0, 1.0) != 0) {
+                    Gfx.set_backend(GFX_BACKEND_VULKAN)
+                    g_use_gpu = 1
+                    print("hybrid_demo: Vulkan GPU wall meshes ready\n")
+                } else {
+                    print("hybrid_demo: wall mesh upload failed; CPU fallback\n")
+                    r3d_gpu_shutdown()
+                }
+            } else {
+                print("hybrid_demo: wall atlas upload failed; CPU fallback\n")
+                r3d_gpu_shutdown()
+            }
+        } else {
+            print("hybrid_demo: GPU init unavailable; CPU fallback\n")
+        }
+        if (g_use_gpu == 0) {
+            sdl_shell_close(&shell)
+            shell = sdl_shell_open(c"JogEngine hybrid_demo", WIN_W, WIN_H, FB_W32, FB_H32)
+            if (sdl_shell_ok(&shell) == 0) {
+                panic("hybrid_demo sdl_shell_open failed\n")
+            }
+            Gfx.set_backend(GFX_BACKEND_CPU)
+        }
+    } else {
+        shell = sdl_shell_open(c"JogEngine hybrid_demo", WIN_W, WIN_H, FB_W32, FB_H32)
+        if (sdl_shell_ok(&shell) == 0) {
+            panic("hybrid_demo sdl_shell_open failed\n")
+        }
+        Gfx.set_backend(GFX_BACKEND_CPU)
+    }
     Gfx.set_view(GFX_VIEW_3D)
 
     // Smoke ignores device relative deltas (bus-driven look only).
@@ -1367,7 +1437,11 @@ fn main() {
     // Drop the relative-mode grab flush so the first frame does not yaw wildly.
     sdl_shell_flush_rel_mouse()
 
-    print("hybrid_demo: WASD + mouse look + PresentBackend CPU + M map; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
+    if (g_use_gpu != 0) {
+        print("hybrid_demo: WASD + mouse look + Vulkan wall meshes + M map; 1280x720\n")
+    } else {
+        print("hybrid_demo: WASD + mouse look + PresentBackend CPU + M map; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
+    }
 
     if (smoke != 0) {
         if (smoke_fs_roots() == 0) {
@@ -1452,18 +1526,36 @@ fn main() {
         // Apply mouse lock policy from mapui (unlock while overlay open).
         sdl_shell_sync_mouse(&shell, MapUi.wants_mouse_lock())
 
-        // PresentBackend fb (+ map overlay) → window via stock soft present.
-        if (Gfx.fb_ptr() != null) {
-            sdl_shell_present(&shell, pix, 28, 32, 40, 255)
-        } else {
-            var empty: []u8
-            sdl_shell_present(&shell, empty, 28, 32, 40, 255)
+        // Soft present for CPU path. GPU path already presented the swapchain.
+        if (g_use_gpu == 0) {
+            if (Gfx.fb_ptr() != null) {
+                sdl_shell_present(&shell, pix, 28, 32, 40, 255)
+            } else {
+                var empty: []u8
+                sdl_shell_present(&shell, empty, 28, 32, 40, 255)
+            }
         }
 
         frames = frames + 1
         if (smoke != 0 && frames >= SMOKE_FRAMES) {
             running = 0
         }
+        if (gpu_smoke != 0 && frames >= SMOKE_FRAMES) {
+            running = 0
+        }
+    }
+
+    if (gpu_smoke != 0) {
+        if (g_use_gpu == 0) {
+            panic("hybrid_demo GPU smoke: Vulkan walls not ready\n")
+        }
+        if (r3d_gpu_frame_count() < 1) {
+            panic("hybrid_demo GPU smoke: no frames\n")
+        }
+        if (wall_mesh_cell_count() < 1) {
+            panic("hybrid_demo GPU smoke: no wall cells\n")
+        }
+        print("hybrid_demo GPU smoke ok\n")
     }
 
     if (smoke != 0) {
@@ -1647,7 +1739,7 @@ fn main() {
             panic("hybrid_demo 2D tiles missing\n")
         }
         Gfx.set_view(GFX_VIEW_3D)
-        // Vulkan-shaped stub selectable (still draws CPU until GPU binds).
+        // Vulkan backend selectable; without GPU device it falls back to CPU DDA.
         Gfx.set_backend(GFX_BACKEND_VULKAN)
         var vk = gfx_vulkan_present()
         var vk_pb = vk as PresentBackend
@@ -1710,7 +1802,7 @@ fn main() {
         }
         // Prove MapUiController.on_click seam + live dirty after reopen.
         MapUi.set_open(1)
-        if (map_ctrl.on_click(&scene, 8 + 7 * 5 + 2, 8 + 7 * 5 + 2) != MAPUI_CLICK_CREATE) {
+        if (map_ctrl.on_click(&scene, 12 + 7 * 8 + 2, 12 + 7 * 8 + 2) != MAPUI_CLICK_CREATE) {
             panic("hybrid_demo on_click create failed\n")
         }
         if (level_solid(&scene, 7, 7) == 0) {
@@ -1723,6 +1815,9 @@ fn main() {
     }
 
     print("hybrid_demo exit\n")
+    if (g_use_gpu != 0) {
+        r3d_gpu_shutdown()
+    }
     sdl_shell_close(&shell)
     Plat.sdl_quit()
 }

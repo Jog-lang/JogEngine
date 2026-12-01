@@ -8,7 +8,8 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) via `engine.hybrid` register |
 | Offline shell | `engine.fs` + `platform_sdl` + `assets` registry (+ debug hot-reload) + JPK1 pack stack (base + L3 overlays) + JLV1 level blobs + JPF1 prefabs + action map + audio clips + persist blobs + soft-FB UI kit + hybrid register |
-| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); gamepad |
+| GPU walls | `engine.render3d` `wall_mesh_*` + `r3d_gpu_upload_walls_from_scene`; hybrid `JOGENGINE_PRESENT=vulkan` |
+| Not covered | Full mesh collision rewrite (awaits Option 2 approval); gamepad |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
