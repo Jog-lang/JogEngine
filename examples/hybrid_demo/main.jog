@@ -1,6 +1,6 @@
 // Hybrid demo: scene + bus + level + physics + WASD + mouse look + PresentBackend + M map (JOG-252…261).
 // Proof shell for the hybrid 2D/3D stack (not Dust2). Wires replaceable seams with stock impls.
-// Offline M1–M6/S3 + M5: fs roots, SDL shell, assets/JPK, JLV1 blobs, action map binds.
+// Offline M1–M6/S3 + M5 + S1: fs roots, SDL shell, assets/JPK, JLV1 blobs, action map, audio clips.
 // Demo still owns map/prop content + key binds (JOG-268) via seed.jog / content/ / content.jpk.
 //
 // Frame (via engine.app PhaseQueue):
@@ -30,6 +30,7 @@ import jog_engine.engine.mapui
 import jog_engine.engine.jobs
 import jog_engine.engine.msg
 import jog_engine.engine.assets
+import jog_engine.engine.audio
 import jog_engine.engine.render3d
 
 val WIN_W: i32 = 640
@@ -205,6 +206,92 @@ fn smoke_level_blob(s: *Scene): i64 {
     if (level_wall_count(s) != walls_before || scene_cube_count(s) != cubes_before) {
         return 0
     }
+    return 1
+}
+
+// Prove S1 AudioBackend + clip table (silent device; main-thread pump).
+fn smoke_audio(): i64 {
+    if (audio_init_silent(22050, 1) == 0) {
+        return 0
+    }
+    if (audio_ok() == 0 || audio_kind() != AUDIO_KIND_MUTE) {
+        return 0
+    }
+    if (audio_muted() == 0) {
+        return 0
+    }
+    audio_reset_stats()
+    val clip = audio_clip_beep(440, 40)
+    if (clip < 0) {
+        return 0
+    }
+    if (audio_clip_status(clip) != AUDIO_CLIP_READY) {
+        return 0
+    }
+    if (audio_clip_nbytes(clip) < 2) {
+        return 0
+    }
+    if (audio_clip_live() < 1) {
+        return 0
+    }
+    audio_set_master(800)
+    audio_set_bus(AUDIO_BUS_SFX, 900)
+    if (audio_master() != 800 || audio_bus_vol(AUDIO_BUS_SFX) != 900) {
+        return 0
+    }
+    var stock = audio_mute_backend()
+    var backend = stock as AudioBackend
+    val voice = backend.play(clip, 0, AUDIO_BUS_SFX)
+    if (voice < 0) {
+        return 0
+    }
+    if (audio_play_count() < 1 || audio_voice_live() < 1) {
+        return 0
+    }
+    // One-shot should drain across a few pumps.
+    var i: i64 = 0
+    while (i < 8) {
+        backend.pump()
+        i = i + 1
+    }
+    if (audio_pump_count() < 8) {
+        return 0
+    }
+    // Clip finished → voice idle (non-looping short beep).
+    if (audio_voice_live() != 0) {
+        return 0
+    }
+    // Loop + stop via iface.
+    val voice2 = backend.play(clip, 1, AUDIO_BUS_SFX)
+    if (voice2 < 0) {
+        return 0
+    }
+    backend.pump()
+    if (audio_voice_live() < 1) {
+        return 0
+    }
+    backend.stop(voice2)
+    if (audio_voice_live() != 0) {
+        return 0
+    }
+    if (audio_stop_count() < 1) {
+        return 0
+    }
+    backend.set_master(1000)
+    backend.set_bus(AUDIO_BUS_MUSIC, 500)
+    backend.mute(1)
+    if (audio_muted() == 0) {
+        return 0
+    }
+    backend.stop_all()
+    audio_clip_release(clip)
+    if (audio_clip_live() != 0) {
+        return 0
+    }
+    // StreamAudio cast still works against the same free-fn mixer.
+    var stream_stock = audio_default()
+    var stream_backend = stream_stock as AudioBackend
+    stream_backend.mute(1)
     return 1
 }
 
@@ -693,6 +780,9 @@ fn main() {
         }
         if (smoke_assets_pack() == 0) {
             panic("hybrid_demo assets/pack failed\n")
+        }
+        if (smoke_audio() == 0) {
+            panic("hybrid_demo audio backend/clips failed\n")
         }
         if (smoke_level_mutate(&scene) == 0) {
             panic("hybrid_demo level mutate failed\n")

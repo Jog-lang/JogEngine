@@ -4,11 +4,11 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 
 | | |
 |---|---|
-| Packages | `engine.scene`, `bus`, `level`, `physics`, `input`, `nav`, `look`, `graphics`, `mapui`, plus `fs` / `platform_sdl` / `assets` |
+| Packages | `engine.scene`, `bus`, `level`, `physics`, `input`, `nav`, `look`, `graphics`, `mapui`, `audio`, plus `fs` / `platform_sdl` / `assets` |
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) |
-| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs + action map |
-| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad |
+| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs + action map + audio clips |
+| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad; save/settings (S2) |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
@@ -25,6 +25,8 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 **Offline M3 + S3:** Level/scene blob format **JLV1** (LE): magic `JLV1` + version + `map_w`/`map_h`/`cube_n` + flags + spawn pose (milli) + tile bytes + cube SoA (`x/y/z` milli + kind). Dims must match the live `Scene` (no resize). APIs: `scene_save_blob` / `scene_load_blob` / `scene_reset` / `scene_blob_size` / spawn getters; `level_save` (user root) / `level_load_file` (content) / `level_load_user` / `level_apply_blob` / `level_reset_scene` / `level_load_user_rebuild` (marks dirty → `LevelRunner` → `phys_rebuild`). `engine.fs` adds `fs_open_user` / `fs_write_user`. Spawn schema is demo-owned (`nav_set_pose` after load). `hybrid_demo` smoke round-trips `smoke-m3.jlv` under the user root.
 
 **Offline M5:** `engine.input` action map (keyboard first): `input_bind(action, scancode)`, `input_on_key`, `input_down` / `input_just_pressed` / `input_consume_pressed`, play/map mode (`INPUT_MODE_PLAY` / `INPUT_MODE_MAP`). Stock actions: `ACTION_MOVE_*` / `ACTION_STRAFE_*` / `ACTION_TOGGLE_MAP`. `nav_step` reads move actions in play mode; `mapui_poll_actions` consumes toggle; `look_on_mouse_move` gates on play mode. `hybrid_demo` owns binds (W/A/S/D + M).
+
+**Offline S1:** `engine.audio` clip table + `AudioBackend` seam. Clips are S16LE PCM handles (`audio_clip_beep` / `audio_clip_load_raw` via content/pack). Voices: `audio_play` / `audio_stop` / `audio_stop_all` (one-shot or loop, `AUDIO_BUS_SFX` / `AUDIO_BUS_MUSIC`, milli volumes). Main-thread only: `audio_pump` mixes → `PutAudioStreamData` (no callback `go`). Stock `StreamAudio` (`audio_init`) vs silent `MuteAudio` (`audio_init_silent`) for mute/tests. `hybrid_demo` smoke uses silent backend + beep clip (device-free).
 
 ---
 
@@ -44,6 +46,7 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 | **look** | Relative mouse → yaw/pitch + clamp (`LookController`); play-mode gate | Movement; map overlay |
 | **graphics** | Soft ARGB fb, DDA 3D / full-frame 2D (`PresentBackend`) | Corner map overlay (mapui), SDL upload (`platform_sdl`) |
 | **mapui** | Overlay, mouse-lock policy, click create/destroy; toggle via action | Full-frame 2D view (`gfx` `GFX_VIEW_2D`); key binds (demo/`input`) |
+| **audio** | Clip table, voices, bus volumes, `AudioBackend` pump | WAV decode helpers; callback mix; game music logic |
 
 **Scene hooks** (`SCENE_HOOK_EVENTS|PHYSICS|LEVEL|GRAPHICS`) are bit + optional `ud`. Hook gates inside `scene` are no-ops so packages avoid import cycles; the demo calls the sibling package when the bit is set.
 
@@ -234,6 +237,7 @@ Bus event payloads (INPUT):
 | `PresentBackend` | graphics | `CpuPresent` / `VulkanPresent` | cast smoke; frame uses `gfx_present` |
 | `GraphicsBackend` | graphics | `SoftGraphics` | cast smoke |
 | `MapUiController` | mapui | `DefaultMapUi` | cast + free `mapui_*` |
+| `AudioBackend` | audio | `StreamAudio` / `MuteAudio` | cast smoke (silent); free `audio_*` |
 | Scene hooks | scene | bitset + ud | all four bits set (`ud` null) |
 
 Content replaceability: demos own grids via `level_load` / `level_seed_room` / JLV1 blobs + local seed helpers (`examples/hybrid_demo/seed.jog`). Engine does not ship a hybrid sample arena.
@@ -248,6 +252,7 @@ Content replaceability: demos own grids via `level_load` / `level_seed_room` / J
 | mapui | `mapui_set_layout` / `mapui_set_palette` (+ optional `mapui_bind_toggle_key`) |
 | graphics | `gfx_set_backend` / `gfx_set_view` / `gfx_set_cube_half` / `gfx_set_palette_3d` / `gfx_set_palette_2d` |
 | physics | `phys_init(tile_size, …)` |
+| audio | `audio_init` / `audio_init_silent`; `audio_set_master` / `audio_set_bus` / `audio_mute` |
 
 ---
 
