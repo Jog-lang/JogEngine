@@ -1,7 +1,7 @@
 // engine.render3d — build indexed wall box meshes from solid level tiles.
 // Reusable GPU/CPU mesh source: one unit cube per LEVEL_TILE_WALL cell (z-up).
 // Output is meshbin: u32 nverts, u32 nidx, interleaved f32 POS/UV/NRM, u32 indices.
-// Collision rewrite (BVH / capsule) is deferred — this is render topology only.
+// Collision uses the same box topology via engine.collision cm_add_box + BVH (Option 2).
 // Face emit uses package scratch (≤6 args) to avoid SysV 7th-arg Friction.
 
 import jog_engine.engine.scene

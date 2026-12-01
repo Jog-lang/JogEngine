@@ -305,3 +305,4 @@ fn coll_grid_query_pairs(): i64 {
 }
 
 // AABB3 grid + SoA live in collision3.jog (same package; JOG-266 split).
+// Static triangle mesh + BVH + capsule/sphere narrowphase: mesh_bvh.jog (Option 2).

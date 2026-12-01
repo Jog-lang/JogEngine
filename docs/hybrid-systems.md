@@ -9,13 +9,14 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) via `engine.hybrid` register |
 | Offline shell | `engine.fs` + `platform_sdl` + `assets` registry (+ debug hot-reload) + JPK1 pack stack (base + L3 overlays) + JLV1 level blobs + JPF1 prefabs + action map + audio clips + persist blobs + soft-FB UI kit + hybrid register |
 | GPU walls | `engine.render3d` `wall_mesh_*` + `r3d_gpu_upload_walls_from_scene`; hybrid `JOGENGINE_PRESENT=vulkan` |
-| Not covered | Full mesh collision rewrite (awaits Option 2 approval); gamepad |
+| Mesh collision | `engine.collision` `cm_*` static BVH + capsule/sphere vs tris; `phys_rebuild` bakes wall boxes; `phys_try_move_circle` resolves via mesh when BVH ready |
+| Not covered | gamepad |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
 **Std helpers (JOG-265):** LE pick/poke goes through `std.bytes` (`write_u32_le` / `read_u64_le`, …); capped file loads use `std.io.read_into`. Milli-unit `pokef`/`peekf` wrappers stay engine-local (`MILLI_SCALE`) until IEEE f64 bitcast lands. Prefer `std.math` / `std.os` over demo-local abs/min/env externs.
 
-**Go-style reshape (JOG-266):** `engine.assets` → `texture.jog` / `assets.jog` / `mesh.jog`; `engine.collision` → `collision.jog` + `collision3.jog`; `engine.render3d` → `render3d.jog` + `softmesh.jog` + `mesh_draw.jog` (+ `gpu_present.jog`). Named `ARGB_OPAQUE` / `MILLI_SCALE`. Replaceable iface seams unchanged.
+**Go-style reshape (JOG-266):** `engine.assets` → `texture.jog` / `assets.jog` / `mesh.jog`; `engine.collision` → `collision.jog` + `collision3.jog` + `mesh_bvh.jog`; `engine.render3d` → `render3d.jog` + `softmesh.jog` + `mesh_draw.jog` (+ `gpu_present.jog`). Named `ARGB_OPAQUE` / `MILLI_SCALE`. Replaceable iface seams unchanged.
 
 **Demo extract (JOG-268):** Sample arena / prop cubes live in `examples/hybrid_demo/seed.jog`. Engine keeps generic `level_seed_room` / `level_load` / mutate APIs. Palettes, cube half-extent, nav FOV/eye height, look/mapui knobs are set from the demo after init.
 
@@ -163,8 +164,8 @@ flowchart LR
 
 - OOB / missing tiles read as **wall** (`Scene.get_tile`).
 - `level_*` marks dirty; `level_rebuild` requires `SCENE_HOOK_LEVEL` and calls `LevelRunner.on_rebuild`, then syncs applied gen.
-- Stock pairing: `PhysLevelRunner` or demo runner → `phys_rebuild` (one AABB body per solid tile).
-- Nav moves a circle through `phys_try_move_circle`; camera bind uses the same floor plane as resolve (`x,y`).
+- Stock pairing: `PhysLevelRunner` or demo runner → `phys_rebuild` (one AABB body + 12 collision tris per solid tile → BVH).
+- Nav moves a capsule (vertical, height 1) through `phys_try_move_circle` → mesh BVH when ready; camera bind uses the same floor plane as resolve (`x,y`).
 
 ---
 

@@ -2,7 +2,7 @@
 
 Tile/cube hybrid shell: bus, level, physics, WASD nav, mouse look, PresentBackend (CPU DDA or Vulkan wall meshes), and M→map click create/destroy walls. Not Dust2. Window **1280×720** (soft FB 320×180 for CPU/map overlay).
 
-Demo-owned content lives in `seed.jog` (arena + prop cubes), `assets/` (SPIR-V + wall atlas for GPU), plus `content/` / `content.jpk` (M2/M6) and `content_l3/` / `mod.jpk` (L3). Engine keeps reusable mesh/GPU APIs (`wall_mesh_*`, `r3d_gpu_*`); demos own content (JOG-268).
+Demo-owned content lives in `seed.jog` (arena + prop cubes), `assets/` (SPIR-V + wall atlas for GPU), plus `content/` / `content.jpk` (M2/M6) and `content_l3/` / `mod.jpk` (L3). Engine keeps reusable mesh/GPU/collision APIs (`wall_mesh_*`, `r3d_gpu_*`, `cm_*` BVH + capsule); demos own content (JOG-268). Nav resolves via capsule-vs-mesh after `phys_rebuild`.
 
 Systems overview: [`../../docs/hybrid-systems.md`](../../docs/hybrid-systems.md).
 
