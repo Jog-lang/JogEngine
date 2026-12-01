@@ -20,6 +20,7 @@ val LOOK_DEFAULT_PITCH_MAX: f64 = 85.0
 val LOOK_DEFAULT_PITCH_MAG: f64 = 18.0
 
 // Package singleton — multi-slot static storage (not a one-quad `var` struct).
+/** object `Look`. */
 object Look {
     ready: i64
     yaw_sens: f64
@@ -36,10 +37,11 @@ object Look {
 }
 
 // Defaults: natural yaw, ±85 pitch clamp, ~−18° default pitch. Call before look_apply_*.
-fn look_init(): i64 {
+/** `Look.init` @return i64. */
+fn Look.init(): i64 {
     Look.yaw_sens = LOOK_DEFAULT_YAW_SENS
     Look.pitch_sens = LOOK_DEFAULT_PITCH_SENS
-    look_set_pitch_limits(-LOOK_DEFAULT_PITCH_MAX, LOOK_DEFAULT_PITCH_MAX)
+    Look.set_pitch_limits(-LOOK_DEFAULT_PITCH_MAX, LOOK_DEFAULT_PITCH_MAX)
     Look.default_pitch = -LOOK_DEFAULT_PITCH_MAG
     Look.yaw_invert = 0
     Look.move_count = 0
@@ -50,11 +52,13 @@ fn look_init(): i64 {
     return 1
 }
 
-fn look_ok(): i64 {
+/** `Look.ok` @return i64. */
+fn Look.ok(): i64 {
     return Look.ready
 }
 
-fn look_set_sensitivity(yaw_sens: f64, pitch_sens: f64) {
+/** `Look.set_sensitivity` @param yaw_sens @param pitch_sens. */
+fn Look.set_sensitivity(yaw_sens: f64, pitch_sens: f64) {
     Look.yaw_sens = yaw_sens
     Look.pitch_sens = pitch_sens
     if (Look.yaw_sens < 0.0) {
@@ -66,7 +70,8 @@ fn look_set_sensitivity(yaw_sens: f64, pitch_sens: f64) {
 }
 
 // invert != 0 → mouse right turns left (legacy JOG-260 sign).
-fn look_set_invert_yaw(invert: i64) {
+/** `Look.set_invert_yaw` @param invert. */
+fn Look.set_invert_yaw(invert: i64) {
     if (invert != 0) {
         Look.yaw_invert = 1
     } else {
@@ -74,11 +79,13 @@ fn look_set_invert_yaw(invert: i64) {
     }
 }
 
-fn look_invert_yaw(): i64 {
+/** `Look.invert_yaw` @return i64. */
+fn Look.invert_yaw(): i64 {
     return Look.yaw_invert
 }
 
-fn look_set_pitch_limits(lo: f64, hi: f64) {
+/** `Look.set_pitch_limits` @param lo @param hi. */
+fn Look.set_pitch_limits(lo: f64, hi: f64) {
     if (lo > hi) {
         Look.pitch_min = hi
         Look.pitch_max = lo
@@ -88,79 +95,94 @@ fn look_set_pitch_limits(lo: f64, hi: f64) {
     }
 }
 
-fn look_set_default_pitch(pitch: f64) {
+/** `Look.set_default_pitch` @param pitch. */
+fn Look.set_default_pitch(pitch: f64) {
     Look.default_pitch = pitch
 }
 
-fn look_default_pitch_get(): f64 {
+/** `Look.default_pitch_get` @return f64. */
+fn Look.default_pitch_get(): f64 {
     return Look.default_pitch
 }
 
 // Apply configured default pitch to nav camera (call after nav_init).
-fn look_apply_default_pitch() {
-    if (look_ok() == 0) {
+/** `Look.apply_default_pitch`. */
+fn Look.apply_default_pitch() {
+    if (Look.ok() == 0) {
         return
     }
-    nav_set_pitch(Look.default_pitch)
-    look_clamp_pitch()
-    nav_bind_camera()
+    Nav.set_pitch(Look.default_pitch)
+    Look.clamp_pitch()
+    Nav.bind_camera()
 }
 
-fn look_yaw_sens_get(): f64 {
+/** `Look.yaw_sens_get` @return f64. */
+fn Look.yaw_sens_get(): f64 {
     return Look.yaw_sens
 }
 
-fn look_pitch_sens_get(): f64 {
+/** `Look.pitch_sens_get` @return f64. */
+fn Look.pitch_sens_get(): f64 {
     return Look.pitch_sens
 }
 
-fn look_pitch_min_get(): f64 {
+/** `Look.pitch_min_get` @return f64. */
+fn Look.pitch_min_get(): f64 {
     return Look.pitch_min
 }
 
-fn look_pitch_max_get(): f64 {
+/** `Look.pitch_max_get` @return f64. */
+fn Look.pitch_max_get(): f64 {
     return Look.pitch_max
 }
 
-fn look_moves(): i64 {
+/** `Look.moves` @return i64. */
+fn Look.moves(): i64 {
     return Look.move_count
 }
 
-fn look_yaw_frames_get(): i64 {
+/** `Look.yaw_frames_get` @return i64. */
+fn Look.yaw_frames_get(): i64 {
     return Look.yaw_frames
 }
 
-fn look_pitch_frames_get(): i64 {
+/** `Look.pitch_frames_get` @return i64. */
+fn Look.pitch_frames_get(): i64 {
     return Look.pitch_frames
 }
 
-fn look_clamps(): i64 {
+/** `Look.clamps` @return i64. */
+fn Look.clamps(): i64 {
     return Look.clamp_hits
 }
 
-fn look_reset_stats() {
+/** `Look.reset_stats`. */
+fn Look.reset_stats() {
     Look.move_count = 0
     Look.yaw_frames = 0
     Look.pitch_frames = 0
     Look.clamp_hits = 0
 }
 
-fn look_pitch(): f64 {
-    return nav_pitch_get()
+/** `Look.pitch` @return f64. */
+fn Look.pitch(): f64 {
+    return Nav.pitch_get()
 }
 
-fn look_clamp_pitch() {
-    val p = nav_pitch_get()
+/** `Look.clamp_pitch`. */
+fn Look.clamp_pitch() {
+    val p = Nav.pitch_get()
     val c = clampf(p, Look.pitch_min, Look.pitch_max)
     if (c != p) {
         Look.clamp_hits = Look.clamp_hits + 1
-        nav_set_pitch(c)
+        Nav.set_pitch(c)
     }
 }
 
 // True when action-map mode allows relative look (play, not map overlay).
-fn look_input_enabled(): i64 {
-    if (input_mode() == INPUT_MODE_PLAY) {
+/** `Look.input_enabled` @return i64. */
+fn Look.input_enabled(): i64 {
+    if (Input.mode_get() == INPUT_MODE_PLAY) {
         return 1
     }
     return 0
@@ -168,11 +190,12 @@ fn look_input_enabled(): i64 {
 
 // Bus MOUSE_MOVE / relative delta: dx → yaw, dy → pitch (SDL +Y down → look down).
 // No-ops when input mode is MAP (overlay owns the cursor).
-fn look_on_mouse_move(dx: i64, dy: i64) {
-    if (look_ok() == 0) {
+/** `Look.on_mouse_move` @param dx @param dy. */
+fn Look.on_mouse_move(dx: i64, dy: i64) {
+    if (Look.ok() == 0) {
         return
     }
-    if (look_input_enabled() == 0) {
+    if (Look.input_enabled() == 0) {
         return
     }
     if (dx == 0 && dy == 0) {
@@ -186,36 +209,42 @@ fn look_on_mouse_move(dx: i64, dy: i64) {
         if (Look.yaw_invert != 0) {
             yaw = -yaw_mag
         }
-        nav_rotate_yaw(yaw)
+        Nav.rotate_yaw(yaw)
         Look.yaw_frames = Look.yaw_frames + 1
     }
     if (dy != 0) {
         val dy_f = dy as f64
         val pitch_mag = dy_f * Look.pitch_sens
         val dp = -pitch_mag
-        nav_add_pitch(dp)
-        look_clamp_pitch()
+        Nav.add_pitch(dp)
+        Look.clamp_pitch()
         Look.pitch_frames = Look.pitch_frames + 1
     }
-    nav_bind_camera()
+    Nav.bind_camera()
 }
 
 // Replaceable seam — demos may swap; DefaultLook is stock.
+/** interface struct `LookController`. */
 interface struct LookController {
+    /** `on_mouse_move` @param dx @param dy. */
     fn on_mouse_move(dx: i64, dy: i64)
+    /** `pitch` @return f64. */
     fn pitch(): f64
 }
 
+/** struct `DefaultLook`. */
 struct DefaultLook {
     tag: i64
 }
 
+/** `DefaultLook.on_mouse_move` @param dx @param dy. */
 fn *DefaultLook.on_mouse_move(dx: i64, dy: i64) {
-    look_on_mouse_move(dx, dy)
+    Look.on_mouse_move(dx, dy)
 }
 
+/** `DefaultLook.pitch` @return f64. */
 fn *DefaultLook.pitch(): f64 {
-    return look_pitch()
+    return Look.pitch()
 }
 
 fn look_default(): DefaultLook {

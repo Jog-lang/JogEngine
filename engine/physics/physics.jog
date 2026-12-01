@@ -32,8 +32,11 @@ var phys_out_y: f64 = 0.0
 var phys_out_hit: i64 = 0
 
 // Replaceable seam — demos may bind a custom impl; TilePhysics is the stock one.
+/** interface struct `PhysicsBackend`. */
 interface struct PhysicsBackend {
+    /** `rebuild` @param s. */
     fn rebuild(s: *Scene)
+    /** `step` @param s @param dt. */
     fn step(s: *Scene, dt: f64)
 }
 
@@ -247,10 +250,12 @@ fn phys_step(s: *Scene, dt: f64) {
 }
 
 // LevelRunner — dirty level flush rebuilds wall collision (stock pairing with level).
+/** struct `PhysLevelRunner`. */
 struct PhysLevelRunner {
     tag: i64
 }
 
+/** `PhysLevelRunner.on_rebuild` @param s @param ud. */
 fn *PhysLevelRunner.on_rebuild(s: *Scene, ud: *byte) {
     phys_rebuild(s)
 }
@@ -260,14 +265,17 @@ fn phys_level_runner(): PhysLevelRunner {
 }
 
 // Stock PhysicsBackend — demos cast to PhysicsBackend for the replaceable seam.
+/** struct `TilePhysics`. */
 struct TilePhysics {
     tag: i64
 }
 
+/** `TilePhysics.rebuild` @param s. */
 fn *TilePhysics.rebuild(s: *Scene) {
     phys_rebuild(s)
 }
 
+/** `TilePhysics.step` @param s @param dt. */
 fn *TilePhysics.step(s: *Scene, dt: f64) {
     phys_step(s, dt)
 }

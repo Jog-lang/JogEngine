@@ -67,7 +67,7 @@ fn main() {
     if Init(InitFlag.Audio) != null {
         print("audio Init skipped/failed (headless ok)\n")
     }
-    val audio_ok = audio_init(22050, 1)
+    val audio_ok = Audio.init(22050, 1)
     if (audio_ok != 0) {
         print("audio stream ok\n")
     } else {
@@ -85,7 +85,7 @@ fn main() {
 
     // Kick IO loads first, then CPU bands — drain joins both.
     val path = c"../raycaster/assets/checker.ppm"
-    if (assets_request_ppm(1, path, out, OUT_CAP) == 0) {
+    if (AssetReq.request_ppm(1, path, out, OUT_CAP) == 0) {
         panic("assets_request_ppm failed\n")
     }
     sound_gen = jobs_io_generation_id()
@@ -105,7 +105,7 @@ fn main() {
     go(cpu_band, null)
     jobs_drain()
 
-    assets_poll()
+    AssetReq.poll()
     var asset_ok = 0
     var sound_ok = 0
     while (msg_poll() != 0) {
@@ -122,7 +122,7 @@ fn main() {
         sound_ok = 1
         msg_push_sound(2, 0, sound_gen, sound_bytes)
         if (audio_ok != 0) {
-            val q = audio_queue(sound_pcm, sound_bytes)
+            val q = Audio.queue(sound_pcm, sound_bytes)
             if (q > 0) {
                 print("sound queue ok\n")
             } else {
@@ -136,10 +136,10 @@ fn main() {
     }
 
     // Generation cancel: bump IO gen then ensure stale worker is ignored.
-    assets_request_ppm(3, path, out, OUT_CAP)
-    assets_cancel_pending()
+    AssetReq.request_ppm(3, path, out, OUT_CAP)
+    AssetReq.cancel_pending()
     jobs_drain()
-    assets_poll()
+    AssetReq.poll()
     var cancel_ok = 0
     while (msg_poll() != 0) {
         if (msg_last_type == MSG_ASSET && msg_last_b == 0 - 100) {
@@ -164,7 +164,7 @@ fn main() {
         print("cpu bands BAD\n")
     }
 
-    audio_shutdown()
+    Audio.shutdown()
     Quit()
 
     if (smoke != 0) {

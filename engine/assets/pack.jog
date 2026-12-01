@@ -34,6 +34,7 @@ val PACK_FILE_CAP: i64 = 262144
 // Base + a few DLC/mod overlays (Godot extra PCK analogue).
 val PACK_LAYER_CAP: i64 = 4
 
+/** Mounted JPK1 pack stack (base + overlays); later layers override paths. */
 object Pack {
     // Number of mounted layers (0 = empty).
     layer_n: i64
@@ -49,19 +50,22 @@ object Pack {
     data_len: *byte
 }
 
-fn pack_ok(): i64 {
+/** `Pack.ok` @return i64. */
+fn Pack.ok(): i64 {
     if (Pack.layer_n > 0) {
         return 1
     }
     return 0
 }
 
-fn pack_layer_count(): i64 {
+/** `Pack.layer_count` @return i64. */
+fn Pack.layer_count(): i64 {
     return Pack.layer_n
 }
 
 // Total indexed entries across all mounted layers (not unique paths).
-fn pack_count(): i64 {
+/** `Pack.count` @return i64. */
+fn Pack.count(): i64 {
     if (Pack.layer_n <= 0 || Pack.counts == null) {
         return 0
     }
@@ -123,7 +127,8 @@ fn pack_ensure_tables(): i64 {
     return 1
 }
 
-fn pack_unmount() {
+/** `Pack.unmount`. */
+fn Pack.unmount() {
     Pack.layer_n = 0
     if (Pack.counts == null) {
         return
@@ -248,7 +253,7 @@ fn pack_load_layer_from_content(layer: i64, rel: *byte): i64 {
     if (blob == null) {
         return 0
     }
-    val n = fs_open_content(rel, blob, PACK_FILE_CAP)
+    val n = Fs.open_content(rel, blob, PACK_FILE_CAP)
     if (n < 12) {
         return 0
     }
@@ -257,8 +262,9 @@ fn pack_load_layer_from_content(layer: i64, rel: *byte): i64 {
 }
 
 // Mount pack as the sole base layer (clears any prior overlays). Absolute/relative path.
-fn pack_mount_path(path: *byte): i64 {
-    pack_unmount()
+/** `Pack.mount_path` @param path @return i64. */
+fn Pack.mount_path(path: *byte): i64 {
+    Pack.unmount()
     if (pack_load_layer_from_path(0, path) == 0) {
         return 0
     }
@@ -267,8 +273,9 @@ fn pack_mount_path(path: *byte): i64 {
 }
 
 // Mount pack as the sole base layer under engine.fs content root.
-fn pack_mount_content(rel: *byte): i64 {
-    pack_unmount()
+/** `Pack.mount_content` @param rel @return i64. */
+fn Pack.mount_content(rel: *byte): i64 {
+    Pack.unmount()
     if (pack_load_layer_from_content(0, rel) == 0) {
         return 0
     }
@@ -277,7 +284,8 @@ fn pack_mount_content(rel: *byte): i64 {
 }
 
 // Append a DLC/mod overlay (later packs override earlier paths). Fails if no base or full.
-fn pack_overlay_path(path: *byte): i64 {
+/** `Pack.overlay_path` @param path @return i64. */
+fn Pack.overlay_path(path: *byte): i64 {
     if (Pack.layer_n <= 0) {
         return 0
     }
@@ -292,7 +300,8 @@ fn pack_overlay_path(path: *byte): i64 {
     return 1
 }
 
-fn pack_overlay_content(rel: *byte): i64 {
+/** `Pack.overlay_content` @param rel @return i64. */
+fn Pack.overlay_content(rel: *byte): i64 {
     if (Pack.layer_n <= 0) {
         return 0
     }
@@ -308,7 +317,8 @@ fn pack_overlay_content(rel: *byte): i64 {
 }
 
 // Find (layer, entry). Returns packed key = layer * ENTRY_CAP + entry, or -1.
-fn pack_find_key(rel: *byte): i64 {
+/** `Pack.find_key` @param rel @return i64. */
+fn Pack.find_key(rel: *byte): i64 {
     if (Pack.layer_n <= 0 || rel == null) {
         return 0 - 1
     }
@@ -332,19 +342,21 @@ fn pack_find_key(rel: *byte): i64 {
     return 0 - 1
 }
 
-fn pack_exists(rel: *byte): i64 {
-    if (pack_find_key(rel) < 0) {
+/** `Pack.exists` @param rel @return i64. */
+fn Pack.exists(rel: *byte): i64 {
+    if (Pack.find_key(rel) < 0) {
         return 0
     }
     return 1
 }
 
 // Copy packed entry into dest (overlay wins). Returns nbytes, or -1.
-fn pack_open(rel: *byte, dest: *byte, cap: i64): i64 {
+/** `Pack.open` @param rel @param dest @param cap @return i64. */
+fn Pack.open(rel: *byte, dest: *byte, cap: i64): i64 {
     if (dest == null || cap <= 0) {
         return 0 - 1
     }
-    val key = pack_find_key(rel)
+    val key = Pack.find_key(rel)
     if (key < 0) {
         return 0 - 1
     }
@@ -364,9 +376,10 @@ fn pack_open(rel: *byte, dest: *byte, cap: i64): i64 {
 }
 
 // Content read: stacked packs first (later overrides earlier), else fs content root.
-fn assets_read_content(rel: *byte, dest: *byte, cap: i64): i64 {
-    if (Pack.layer_n > 0 && pack_exists(rel) != 0) {
-        return pack_open(rel, dest, cap)
+/** `Assets.read_content` @param rel @param dest @param cap @return i64. */
+fn Assets.read_content(rel: *byte, dest: *byte, cap: i64): i64 {
+    if (Pack.layer_n > 0 && Pack.exists(rel) != 0) {
+        return Pack.open(rel, dest, cap)
     }
-    return fs_open_content(rel, dest, cap)
+    return Fs.open_content(rel, dest, cap)
 }

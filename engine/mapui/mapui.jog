@@ -27,6 +27,7 @@ val MAPUI_CLICK_CREATE: i64 = 1
 val MAPUI_CLICK_DESTROY: i64 = 2
 
 // Package singleton overlay/editor state + palette (JOG-266 / JOG-268).
+/** object `MapUi`. */
 object MapUi {
     ready: i64
     open: i64
@@ -52,14 +53,20 @@ object MapUi {
 
 // Replaceable seam — demos may swap; DefaultMapUi is stock.
 // on_click returns MAPUI_CLICK_*; visible/wants_mouse_lock drive demo input policy.
+/** interface struct `MapUiController`. */
 interface struct MapUiController {
+    /** `on_key` @param scancode @param down. */
     fn on_key(scancode: i64, down: i64)
+    /** `on_click` @param s @param fb_x @param fb_y @return i64. */
     fn on_click(s: *Scene, fb_x: i64, fb_y: i64): i64
+    /** `visible` @return i64. */
     fn visible(): i64
+    /** `wants_mouse_lock` @return i64. */
     fn wants_mouse_lock(): i64
 }
 
-fn mapui_init(): i64 {
+/** `MapUi.init` @return i64. */
+fn MapUi.init(): i64 {
     MapUi.open = 0
     MapUi.toggle_count = 0
     MapUi.open_count = 0
@@ -80,23 +87,26 @@ fn mapui_init(): i64 {
     MapUi.panel_argb = MAPUI_PANEL_ARGB
     MapUi.border_argb = MAPUI_BORDER_ARGB
     MapUi.ready = 1
-    if (input_ok() != 0) {
-        input_set_mode(INPUT_MODE_PLAY)
+    if (Input.ok() != 0) {
+        Input.set_mode(INPUT_MODE_PLAY)
     }
     return 1
 }
 
-fn mapui_ok(): i64 {
+/** `MapUi.ok` @return i64. */
+fn MapUi.ok(): i64 {
     return MapUi.ready
 }
 
 // Convenience: bind toggle scancode to ACTION_TOGGLE_MAP (demo may call input_bind).
-fn mapui_bind_toggle_key(sc: i64) {
-    input_bind(ACTION_TOGGLE_MAP, sc)
+/** `MapUi.bind_toggle_key` @param sc. */
+fn MapUi.bind_toggle_key(sc: i64) {
+    Input.bind(ACTION_TOGGLE_MAP, sc)
 }
 
 // Panel origin + cell size in soft-fb pixels (hybrid: 8,8,5 on 160×100).
-fn mapui_set_layout(origin_x: i64, origin_y: i64, cell: i64) {
+/** `MapUi.set_layout` @param origin_x @param origin_y @param cell. */
+fn MapUi.set_layout(origin_x: i64, origin_y: i64, cell: i64) {
     MapUi.origin_x = origin_x
     MapUi.origin_y = origin_y
     if (cell < 2) {
@@ -107,7 +117,8 @@ fn mapui_set_layout(origin_x: i64, origin_y: i64, cell: i64) {
 }
 
 // Overlay tile/panel palette (ARGB). Call after mapui_init.
-fn mapui_set_palette(wall_argb: i64, floor_argb: i64, empty_argb: i64, player_argb: i64, panel_argb: i64, border_argb: i64) {
+/** `MapUi.set_palette` @param wall_argb @param floor_argb @param empty_argb @param player_argb @param panel_argb @param border_argb. */
+fn MapUi.set_palette(wall_argb: i64, floor_argb: i64, empty_argb: i64, player_argb: i64, panel_argb: i64, border_argb: i64) {
     MapUi.wall_argb = wall_argb
     MapUi.floor_argb = floor_argb
     MapUi.empty_argb = empty_argb
@@ -116,58 +127,70 @@ fn mapui_set_palette(wall_argb: i64, floor_argb: i64, empty_argb: i64, player_ar
     MapUi.border_argb = border_argb
 }
 
-fn mapui_visible(): i64 {
+/** `MapUi.visible` @return i64. */
+fn MapUi.visible(): i64 {
     return MapUi.open
 }
 
 // 1 → relative mouse on (3D); 0 → unlocked cursor (map open).
-fn mapui_wants_mouse_lock(): i64 {
+/** `MapUi.wants_mouse_lock` @return i64. */
+fn MapUi.wants_mouse_lock(): i64 {
     if (MapUi.open != 0) {
         return 0
     }
-    if (input_ok() != 0 && input_mode() != INPUT_MODE_PLAY) {
+    if (Input.ok() != 0 && Input.mode_get() != INPUT_MODE_PLAY) {
         return 0
     }
     return 1
 }
 
-fn mapui_toggles(): i64 {
+/** `MapUi.toggles` @return i64. */
+fn MapUi.toggles(): i64 {
     return MapUi.toggle_count
 }
 
-fn mapui_opens(): i64 {
+/** `MapUi.opens` @return i64. */
+fn MapUi.opens(): i64 {
     return MapUi.open_count
 }
 
-fn mapui_closes(): i64 {
+/** `MapUi.closes` @return i64. */
+fn MapUi.closes(): i64 {
     return MapUi.close_count
 }
 
-fn mapui_draws(): i64 {
+/** `MapUi.draws` @return i64. */
+fn MapUi.draws(): i64 {
     return MapUi.draw_count
 }
 
-fn mapui_creates(): i64 {
+/** `MapUi.creates` @return i64. */
+fn MapUi.creates(): i64 {
     return MapUi.create_count
 }
 
-fn mapui_destroys(): i64 {
+/** `MapUi.destroys` @return i64. */
+fn MapUi.destroys(): i64 {
     return MapUi.destroy_count
 }
 
-fn mapui_last_tile_x(): i64 {
+/** `MapUi.last_tile_x` @return i64. */
+fn MapUi.last_tile_x(): i64 {
     return MapUi.last_tx
 }
 
-fn mapui_last_tile_y(): i64 {
+/** `MapUi.last_tile_y` @return i64. */
+fn MapUi.last_tile_y(): i64 {
     return MapUi.last_ty
 }
 
-fn mapui_last_click_kind(): i64 {
+/** `MapUi.last_click_kind` @return i64. */
+fn MapUi.last_click_kind(): i64 {
     return MapUi.last_click
 }
 
-fn mapui_reset_stats() {
+/** `MapUi.reset_stats`. */
+fn MapUi.reset_stats() {
     MapUi.toggle_count = 0
     MapUi.open_count = 0
     MapUi.close_count = 0
@@ -178,7 +201,8 @@ fn mapui_reset_stats() {
 }
 
 // Map fb pixel → tile indices. Returns 1 on hit; writes mapui_last_tx/ty.
-fn mapui_hit_tile(s: *Scene, fb_x: i64, fb_y: i64): i64 {
+/** `MapUi.hit_tile` @param s @param fb_x @param fb_y @return i64. */
+fn MapUi.hit_tile(s: *Scene, fb_x: i64, fb_y: i64): i64 {
     MapUi.last_tx = 0 - 1
     MapUi.last_ty = 0 - 1
     if (s == null || scene_ok(s) == 0) {
@@ -205,12 +229,13 @@ fn mapui_hit_tile(s: *Scene, fb_x: i64, fb_y: i64): i64 {
 
 // Click edit while map open: wall → destroy, else → create. Marks level dirty.
 // Returns MAPUI_CLICK_* .
-fn mapui_click(s: *Scene, fb_x: i64, fb_y: i64): i64 {
+/** `MapUi.click` @param s @param fb_x @param fb_y @return i64. */
+fn MapUi.click(s: *Scene, fb_x: i64, fb_y: i64): i64 {
     MapUi.last_click = MAPUI_CLICK_MISS
     if (MapUi.ready == 0 || MapUi.open == 0 || s == null) {
         return MAPUI_CLICK_MISS
     }
-    if (mapui_hit_tile(s, fb_x, fb_y) == 0) {
+    if (MapUi.hit_tile(s, fb_x, fb_y) == 0) {
         return MAPUI_CLICK_MISS
     }
     val tx = MapUi.last_tx
@@ -231,7 +256,8 @@ fn mapui_click(s: *Scene, fb_x: i64, fb_y: i64): i64 {
     return MAPUI_CLICK_MISS
 }
 
-fn mapui_set_open(on: i64) {
+/** `MapUi.set_open` @param on. */
+fn MapUi.set_open(on: i64) {
     var next = 0
     if (on != 0) {
         next = 1
@@ -243,39 +269,42 @@ fn mapui_set_open(on: i64) {
     MapUi.toggle_count = MapUi.toggle_count + 1
     if (MapUi.open != 0) {
         MapUi.open_count = MapUi.open_count + 1
-        if (input_ok() != 0) {
-            input_set_mode(INPUT_MODE_MAP)
+        if (Input.ok() != 0) {
+            Input.set_mode(INPUT_MODE_MAP)
         }
     } else {
         MapUi.close_count = MapUi.close_count + 1
-        if (input_ok() != 0) {
-            input_set_mode(INPUT_MODE_PLAY)
+        if (Input.ok() != 0) {
+            Input.set_mode(INPUT_MODE_PLAY)
         }
     }
 }
 
-fn mapui_toggle() {
+/** `MapUi.toggle`. */
+fn MapUi.toggle() {
     if (MapUi.open != 0) {
-        mapui_set_open(0)
+        MapUi.set_open(0)
     } else {
-        mapui_set_open(1)
+        MapUi.set_open(1)
     }
 }
 
 // Consume ACTION_TOGGLE_MAP pressed edge (after input_on_key in the same frame).
-fn mapui_poll_actions() {
+/** `MapUi.poll_actions`. */
+fn MapUi.poll_actions() {
     if (MapUi.ready == 0) {
         return
     }
-    if (input_consume_pressed(ACTION_TOGGLE_MAP) != 0) {
-        mapui_toggle()
+    if (Input.consume_pressed(ACTION_TOGGLE_MAP) != 0) {
+        MapUi.toggle()
     }
 }
 
 // Edge-triggered toggle: feed scancode into action map, then poll TOGGLE_MAP.
-fn mapui_on_key(scancode: i64, down: i64) {
-    input_on_key(scancode, down)
-    mapui_poll_actions()
+/** `MapUi.on_key` @param scancode @param down. */
+fn MapUi.on_key(scancode: i64, down: i64) {
+    Input.on_key(scancode, down)
+    MapUi.poll_actions()
 }
 
 fn mapui_put_px(fb: *byte, fb_w: i64, fb_h: i64, x: i64, y: i64, argb: i64) {
@@ -298,7 +327,8 @@ fn mapui_fill_rect(fb: *byte, fb_w: i64, fb_h: i64, x: i64, y: i64, w: i64, h: i
 }
 
 // Top-down overlay of shared level tiles + player marker. No-op when closed.
-fn mapui_draw(s: *Scene, fb: *byte, fb_w: i64, fb_h: i64, player_x: f64, player_y: f64) {
+/** `MapUi.draw` @param s @param fb @param fb_w @param fb_h @param player_x @param player_y. */
+fn MapUi.draw(s: *Scene, fb: *byte, fb_w: i64, fb_h: i64, player_x: f64, player_y: f64) {
     if (MapUi.ready == 0 || MapUi.open == 0 || s == null || fb == null) {
         return
     }
@@ -348,24 +378,29 @@ fn mapui_draw(s: *Scene, fb: *byte, fb_w: i64, fb_h: i64, player_x: f64, player_
     MapUi.draw_count = MapUi.draw_count + 1
 }
 
+/** struct `DefaultMapUi`. */
 struct DefaultMapUi {
     tag: i64
 }
 
+/** `DefaultMapUi.on_key` @param scancode @param down. */
 fn *DefaultMapUi.on_key(scancode: i64, down: i64) {
-    mapui_on_key(scancode, down)
+    MapUi.on_key(scancode, down)
 }
 
+/** `DefaultMapUi.on_click` @param s @param fb_x @param fb_y @return i64. */
 fn *DefaultMapUi.on_click(s: *Scene, fb_x: i64, fb_y: i64): i64 {
-    return mapui_click(s, fb_x, fb_y)
+    return MapUi.click(s, fb_x, fb_y)
 }
 
+/** `DefaultMapUi.visible` @return i64. */
 fn *DefaultMapUi.visible(): i64 {
-    return mapui_visible()
+    return MapUi.visible()
 }
 
+/** `DefaultMapUi.wants_mouse_lock` @return i64. */
 fn *DefaultMapUi.wants_mouse_lock(): i64 {
-    return mapui_wants_mouse_lock()
+    return MapUi.wants_mouse_lock()
 }
 
 fn mapui_default(): DefaultMapUi {

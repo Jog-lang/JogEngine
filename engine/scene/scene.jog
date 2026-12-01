@@ -36,6 +36,7 @@ val SCENE_HOOK_LEVEL: i64 = 4
 val SCENE_HOOK_GRAPHICS: i64 = 8
 
 // Shared host: map dims + tile bytes + cube SoA (milli-fixed f64 in *byte) + hooks.
+/** Tile map + cube SoA host with optional World bind and scene hooks. */
 struct Scene {
     map_w: i64
     map_h: i64
@@ -408,7 +409,7 @@ fn scene_level_rebuild(s: *Scene) {
     }
 }
 
-// Graphics hook gate — demos call engine.graphics gfx_present(s, dt) when bound
+// Graphics hook gate — demos call engine.graphics Gfx.present(s, dt) when bound
 // (same cycle-avoidance pattern as physics / level).
 fn scene_graphics_present(s: *Scene, dt: f64) {
     if (scene_has_hook(s, SCENE_HOOK_GRAPHICS) == 0) {
@@ -437,6 +438,7 @@ val SCENE_BLOB_VERSION: i64 = 1
 val SCENE_BLOB_FLAG_SPAWN: i64 = 1
 val SCENE_BLOB_HEADER: i64 = 56
 
+/** Sidecar spawn pose carried in JLV1 scene blobs. */
 object SceneBlob {
     spawn_x: f64
     spawn_y: f64
@@ -445,19 +447,23 @@ object SceneBlob {
     has_spawn: i64
 }
 
-fn scene_blob_spawn_x(): f64 {
+/** `SceneBlob.spawn_x_get` @return f64. */
+fn SceneBlob.spawn_x_get(): f64 {
     return SceneBlob.spawn_x
 }
 
-fn scene_blob_spawn_y(): f64 {
+/** `SceneBlob.spawn_y_get` @return f64. */
+fn SceneBlob.spawn_y_get(): f64 {
     return SceneBlob.spawn_y
 }
 
-fn scene_blob_spawn_dx(): f64 {
+/** `SceneBlob.spawn_dx_get` @return f64. */
+fn SceneBlob.spawn_dx_get(): f64 {
     return SceneBlob.spawn_dx
 }
 
-fn scene_blob_spawn_dy(): f64 {
+/** `SceneBlob.spawn_dy_get` @return f64. */
+fn SceneBlob.spawn_dy_get(): f64 {
     return SceneBlob.spawn_dy
 }
 
@@ -465,7 +471,8 @@ fn scene_blob_has_spawn(): i64 {
     return SceneBlob.has_spawn
 }
 
-fn scene_set_blob_spawn(x: f64, y: f64, dx: f64, dy: f64) {
+/** `SceneBlob.set_spawn` @param x @param y @param dx @param dy. */
+fn SceneBlob.set_spawn(x: f64, y: f64, dx: f64, dy: f64) {
     SceneBlob.spawn_x = x
     SceneBlob.spawn_y = y
     SceneBlob.spawn_dx = dx

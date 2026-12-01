@@ -27,7 +27,9 @@ var level_destroy_count: i64 = 0
 
 // Optional rebuild callback (kind+ud), same shape as BusRunner / SystemRunner.
 // Invoked by level_rebuild only when SCENE_HOOK_LEVEL is set and needs_rebuild.
+/** interface struct `LevelRunner`. */
 interface struct LevelRunner {
+    /** `on_rebuild` @param s @param ud. */
     fn on_rebuild(s: *Scene, ud: *byte)
 }
 
@@ -252,10 +254,12 @@ fn level_rebuild(s: *Scene, runner: LevelRunner, ud: *byte) {
 }
 
 // Convenience: rebuild with a no-op runner (marks applied; for smoke without custom host).
+/** struct `LevelNopRunner`. */
 struct LevelNopRunner {
     tag: i64
 }
 
+/** `LevelNopRunner.on_rebuild` @param s @param ud. */
 fn *LevelNopRunner.on_rebuild(s: *Scene, ud: *byte) {
     // Intentionally empty — smoke without a host; prefer PhysLevelRunner for collision.
 }
@@ -269,6 +273,7 @@ fn *LevelNopRunner.on_rebuild(s: *Scene, ud: *byte) {
 
 val LEVEL_BLOB_FILE_CAP: i64 = 65536
 
+/** object `LevelBlob`. */
 object LevelBlob {
     buf: *byte
 }
@@ -309,7 +314,7 @@ fn level_save(s: *Scene, rel: *byte): i64 {
     if (n < 1) {
         return 0
     }
-    return fs_write_user(rel, buf, n)
+    return Fs.write_user(rel, buf, n)
 }
 
 // Load JLV1 from content-root/rel. Marks dirty. Returns 1 on ok.
@@ -321,7 +326,7 @@ fn level_load_file(s: *Scene, rel: *byte): i64 {
     if (buf == null) {
         return 0
     }
-    val n = fs_open_content(rel, buf, LEVEL_BLOB_FILE_CAP)
+    val n = Fs.open_content(rel, buf, LEVEL_BLOB_FILE_CAP)
     if (n < 1) {
         return 0
     }
@@ -337,7 +342,7 @@ fn level_load_user(s: *Scene, rel: *byte): i64 {
     if (buf == null) {
         return 0
     }
-    val n = fs_open_user(rel, buf, LEVEL_BLOB_FILE_CAP)
+    val n = Fs.open_user(rel, buf, LEVEL_BLOB_FILE_CAP)
     if (n < 1) {
         return 0
     }

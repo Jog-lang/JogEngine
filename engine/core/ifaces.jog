@@ -8,44 +8,60 @@ import jog_engine.engine.world
 import jog_sdl.sdl
 
 // Wall clock + frame pacing. Default adapter: TimingClock → timing_*.
+/** interface struct `Clock`. */
 interface struct Clock {
+    /** `begin_frame` @return f64. */
     fn begin_frame(): f64
+    /** `end_frame`. */
     fn end_frame()
+    /** `now_ms` @return u64. */
     fn now_ms(): u64
 }
 
 // One pass participant. world is *World from engine.world.
+/** interface struct `System`. */
 interface struct System {
+    /** `phase` @return i64. */
     fn phase(): i64
+    /** `tick` @param world @param dt. */
     fn tick(world: *World, dt: f64)
 }
 
 // Window/input seam. Stock SDL → bus impl: engine.platform_sdl.SdlPlatform.
 // Core does not import JogSDL for polling.
+/** interface struct `Platform`. */
 interface struct Platform {
+    /** `poll_events`. */
     fn poll_events()
+    /** `should_quit` @return i64. */
     fn should_quit(): i64
 }
 
 // Proc-table dispatch host: maps kind ids to concrete system ticks.
 // Passed into phase_queue_run each frame (iface values are also storable since #43).
+/** interface struct `SystemRunner`. */
 interface struct SystemRunner {
+    /** `run_slot` @param kind @param world @param dt @param ud. */
     fn run_slot(kind: i64, world: *World, dt: f64, ud: *byte)
 }
 
 // Default Clock wrapping engine.time timing_*.
+/** struct `TimingClock`. */
 struct TimingClock {
     tag: i64
 }
 
+/** `TimingClock.begin_frame` @return f64. */
 fn *TimingClock.begin_frame(): f64 {
     return timing_begin_frame()
 }
 
+/** `TimingClock.end_frame`. */
 fn *TimingClock.end_frame() {
     timing_end_frame()
 }
 
+/** `TimingClock.now_ms` @return u64. */
 fn *TimingClock.now_ms(): u64 {
     return GetTicks()
 }

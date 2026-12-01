@@ -74,21 +74,21 @@ fn wants_smoke(): i64 {
 
 // Prove M1: content root resolve + user-dir write/read round-trip (demo-owned paths).
 fn smoke_fs_roots(): i64 {
-    if (fs_init() == 0) {
+    if (Fs.init() == 0) {
         return 0
     }
     // Content root = demo cwd (seed.jog / jog.mod live here when run from examples/hybrid_demo).
-    if (fs_set_content_root(c"." as *byte) == 0) {
+    if (Fs.set_content_root(c"." as *byte) == 0) {
         return 0
     }
-    if (fs_content_exists(c"jog.mod" as *byte) == 0) {
+    if (Fs.content_exists(c"jog.mod" as *byte) == 0) {
         return 0
     }
-    if (fs_ensure_user_root(c"jogengine-hybrid" as *byte) == 0) {
+    if (Fs.ensure_user_root(c"jogengine-hybrid" as *byte) == 0) {
         return 0
     }
     var path_buf: [4096]u8
-    val pn = fs_user_path(c"smoke-m1.txt" as *byte, path_buf[..].ptr, 4096)
+    val pn = Fs.user_path(c"smoke-m1.txt" as *byte, path_buf[..].ptr, 4096)
     if (pn < 1) {
         return 0
     }
@@ -115,7 +115,7 @@ fn smoke_fs_roots(): i64 {
     }
     // Content open of a known demo file (at least one byte).
     var head: [32]u8
-    val cn = fs_open_content(c"jog.mod" as *byte, head[..].ptr, 32)
+    val cn = Fs.open_content(c"jog.mod" as *byte, head[..].ptr, 32)
     if (cn < 1) {
         return 0
     }
@@ -139,11 +139,11 @@ fn smoke_prefab(s: *Scene, w: *World): i64 {
     if (prefab_prop_count(blob[..].ptr, bn) != HYBRID_PREFAB_PROPS) {
         return 0
     }
-    if (fs_write_user(c"smoke-l1.jpf" as *byte, blob[..].ptr, bn) == 0) {
+    if (Fs.write_user(c"smoke-l1.jpf" as *byte, blob[..].ptr, bn) == 0) {
         return 0
     }
     var loaded: [256]u8
-    val ln = fs_open_user(c"smoke-l1.jpf" as *byte, loaded[..].ptr, 256)
+    val ln = Fs.open_user(c"smoke-l1.jpf" as *byte, loaded[..].ptr, 256)
     if (ln != bn) {
         return 0
     }
@@ -153,14 +153,14 @@ fn smoke_prefab(s: *Scene, w: *World): i64 {
     val cubes_before = scene_cube_count(s)
     val live_before = world_live_count(w)
     // Scene-only spawn at origin offset.
-    val added = prefab_instantiate(s, loaded[..].ptr, ln, 2.0, 0.0, 6.0)
+    val added = PrefabInst.instantiate(s, loaded[..].ptr, ln, 2.0, 0.0, 6.0)
     if (added != HYBRID_PREFAB_PROPS) {
         return 0
     }
     if (scene_cube_count(s) != cubes_before + HYBRID_PREFAB_PROPS) {
         return 0
     }
-    if (prefab_last_cube0() != cubes_before || prefab_last_cubes() != HYBRID_PREFAB_PROPS) {
+    if (PrefabInst.last_cube0() != cubes_before || PrefabInst.last_cubes() != HYBRID_PREFAB_PROPS) {
         return 0
     }
     val cx0 = scene_cube_x(s, cubes_before)
@@ -176,15 +176,15 @@ fn smoke_prefab(s: *Scene, w: *World): i64 {
         return 0
     }
     // World entities: instantiate a second copy; record ids; destroy; re-spawn same ids.
-    val ent0 = prefab_instantiate_world(s, w, loaded[..].ptr, ln, 4.0, 0.0, 6.0)
+    val ent0 = PrefabInst.instantiate_world(s, w, loaded[..].ptr, ln, 4.0, 0.0, 6.0)
     if (ent0 < 0) {
         return 0
     }
-    if (prefab_last_ents() != HYBRID_PREFAB_PROPS) {
+    if (PrefabInst.last_ents() != HYBRID_PREFAB_PROPS) {
         return 0
     }
-    val id0 = prefab_last_entity(0)
-    val id1 = prefab_last_entity(1)
+    val id0 = PrefabInst.last_entity(0)
+    val id1 = PrefabInst.last_entity(1)
     if (id0 < 0 || id1 < 0 || id0 == id1) {
         return 0
     }
@@ -197,18 +197,18 @@ fn smoke_prefab(s: *Scene, w: *World): i64 {
     }
     val gen0 = world_generation(w, id0)
     val gen1 = world_generation(w, id1)
-    prefab_destroy_last_entities(w)
+    PrefabInst.destroy_last_entities(w)
     if (world_alive(w, id0) != 0 || world_alive(w, id1) != 0) {
         return 0
     }
     if (world_live_count(w) != live_before) {
         return 0
     }
-    val ent0b = prefab_instantiate_world(s, w, loaded[..].ptr, ln, 4.0, 0.0, 6.0)
+    val ent0b = PrefabInst.instantiate_world(s, w, loaded[..].ptr, ln, 4.0, 0.0, 6.0)
     if (ent0b != id0) {
         return 0
     }
-    if (prefab_last_entity(0) != id0 || prefab_last_entity(1) != id1) {
+    if (PrefabInst.last_entity(0) != id0 || PrefabInst.last_entity(1) != id1) {
         return 0
     }
     // Generation bumped on destroy; alive again after re-create.
@@ -364,7 +364,7 @@ fn smoke_level_blob(s: *Scene): i64 {
         return 0
     }
     // Spawn snapshot from live nav (demo-owned pose schema).
-    scene_set_blob_spawn(nav_pos_x(), nav_pos_y(), nav_dir_x_get(), nav_dir_y_get())
+    SceneBlob.set_spawn(Nav.pos_x(), Nav.pos_y(), Nav.dir_x_get(), Nav.dir_y_get())
     if (level_save(s, c"smoke-m3.jlv" as *byte) == 0) {
         return 0
     }
@@ -403,8 +403,8 @@ fn smoke_level_blob(s: *Scene): i64 {
         return 0
     }
     // Milli round-trip: spawn within 0.002 of saved nav pose.
-    val dx = scene_blob_spawn_x() - nav_pos_x()
-    val dy = scene_blob_spawn_y() - nav_pos_y()
+    val dx = SceneBlob.spawn_x_get() - Nav.pos_x()
+    val dy = SceneBlob.spawn_y_get() - Nav.pos_y()
     if (dx > 0.002 || dx < 0.0 - 0.002) {
         return 0
     }
@@ -418,7 +418,7 @@ fn smoke_level_blob(s: *Scene): i64 {
         return 0
     }
     // Apply spawn back through nav (game owns schema).
-    nav_set_pose(scene_blob_spawn_x(), scene_blob_spawn_y(), scene_blob_spawn_dx(), scene_blob_spawn_dy())
+    Nav.set_pose(SceneBlob.spawn_x_get(), SceneBlob.spawn_y_get(), SceneBlob.spawn_dx_get(), SceneBlob.spawn_dy_get())
     // Memory blob path: save → reset → apply_blob.
     var mem: [4096]u8
     val bn = scene_save_blob(s, mem[..].ptr, 4096)
@@ -442,9 +442,9 @@ fn smoke_ui_kit(): i64 {
     val border: i64 = 4286611584
     val hot: i64 = 4284901119
     val text_c: i64 = 4294956800
-    val fb = gfx_fb_ptr()
-    val fw = gfx_fb_width()
-    val fh = gfx_fb_height()
+    val fb = Gfx.fb_ptr()
+    val fw = Gfx.fb_width()
+    val fh = Gfx.fb_height()
     if (fb == null || fw < 80 || fh < 50) {
         return 0
     }
@@ -504,13 +504,13 @@ fn smoke_ui_kit(): i64 {
 // Prove S2 persist: demo-owned settings blob round-trip under user root.
 // Schema is local (magic SET1 + LE u32 fields) — engine only caps + routes.
 fn smoke_persist(): i64 {
-    if (persist_init() == 0) {
+    if (Persist.init() == 0) {
         return 0
     }
-    if (persist_ok() == 0) {
+    if (Persist.ok() == 0) {
         return 0
     }
-    persist_reset_stats()
+    Persist.reset_stats()
     // Demo settings blob: "SET1" + master_milli + mute + pad (16 bytes).
     var blob: [16]u8
     blob[0] = 83
@@ -531,25 +531,25 @@ fn smoke_persist(): i64 {
     blob[13] = 0
     blob[14] = 0
     blob[15] = 0
-    if (persist_write(c"smoke-s2-settings.bin" as *byte, blob[..].ptr, 16) == 0) {
+    if (Persist.write(c"smoke-s2-settings.bin" as *byte, blob[..].ptr, 16) == 0) {
         return 0
     }
-    if (persist_write_count() < 1 || persist_last_write() != 16) {
+    if (Persist.write_count_get() < 1 || Persist.last_write_get() != 16) {
         return 0
     }
-    if (persist_exists(c"smoke-s2-settings.bin" as *byte) == 0) {
+    if (Persist.exists(c"smoke-s2-settings.bin" as *byte) == 0) {
         return 0
     }
     // Oversize reject (cap gate).
-    if (persist_write(c"smoke-s2-too-big.bin" as *byte, blob[..].ptr, persist_cap() + 1) != 0) {
+    if (Persist.write(c"smoke-s2-too-big.bin" as *byte, blob[..].ptr, Persist.capacity() + 1) != 0) {
         return 0
     }
     var got: [32]u8
-    val n = persist_read(c"smoke-s2-settings.bin" as *byte, got[..].ptr, 32)
+    val n = Persist.read(c"smoke-s2-settings.bin" as *byte, got[..].ptr, 32)
     if (n != 16) {
         return 0
     }
-    if (persist_read_count() < 1 || persist_last_read() != 16) {
+    if (Persist.read_count_get() < 1 || Persist.last_read_get() != 16) {
         return 0
     }
     var i: i64 = 0
@@ -560,7 +560,7 @@ fn smoke_persist(): i64 {
         i = i + 1
     }
     // Missing path → -1.
-    if (persist_read(c"smoke-s2-missing.bin" as *byte, got[..].ptr, 32) >= 0) {
+    if (Persist.read(c"smoke-s2-missing.bin" as *byte, got[..].ptr, 32) >= 0) {
         return 0
     }
     return 1
@@ -568,32 +568,32 @@ fn smoke_persist(): i64 {
 
 // Prove S1 AudioBackend + clip table (silent device; main-thread pump).
 fn smoke_audio(): i64 {
-    if (audio_init_silent(22050, 1) == 0) {
+    if (Audio.init_silent(22050, 1) == 0) {
         return 0
     }
-    if (audio_ok() == 0 || audio_kind() != AUDIO_KIND_MUTE) {
+    if (Audio.ok() == 0 || Audio.kind_get() != AUDIO_KIND_MUTE) {
         return 0
     }
-    if (audio_muted() == 0) {
+    if (Audio.muted_get() == 0) {
         return 0
     }
-    audio_reset_stats()
-    val clip = audio_clip_beep(440, 40)
+    Audio.reset_stats()
+    val clip = Audio.clip_beep(440, 40)
     if (clip < 0) {
         return 0
     }
-    if (audio_clip_status(clip) != AUDIO_CLIP_READY) {
+    if (Audio.clip_status_of(clip) != AUDIO_CLIP_READY) {
         return 0
     }
-    if (audio_clip_nbytes(clip) < 2) {
+    if (Audio.clip_nbytes_of(clip) < 2) {
         return 0
     }
-    if (audio_clip_live() < 1) {
+    if (Audio.clip_live_get() < 1) {
         return 0
     }
-    audio_set_master(800)
-    audio_set_bus(AUDIO_BUS_SFX, 900)
-    if (audio_master() != 800 || audio_bus_vol(AUDIO_BUS_SFX) != 900) {
+    Audio.set_master(800)
+    Audio.set_bus(AUDIO_BUS_SFX, 900)
+    if (Audio.master() != 800 || Audio.bus_vol(AUDIO_BUS_SFX) != 900) {
         return 0
     }
     var stock = audio_mute_backend()
@@ -602,7 +602,7 @@ fn smoke_audio(): i64 {
     if (voice < 0) {
         return 0
     }
-    if (audio_play_count() < 1 || audio_voice_live() < 1) {
+    if (Audio.play_count_get() < 1 || Audio.voice_live_get() < 1) {
         return 0
     }
     // One-shot should drain across a few pumps.
@@ -611,11 +611,11 @@ fn smoke_audio(): i64 {
         backend.pump()
         i = i + 1
     }
-    if (audio_pump_count() < 8) {
+    if (Audio.pump_count_get() < 8) {
         return 0
     }
     // Clip finished → voice idle (non-looping short beep).
-    if (audio_voice_live() != 0) {
+    if (Audio.voice_live_get() != 0) {
         return 0
     }
     // Loop + stop via iface.
@@ -624,25 +624,25 @@ fn smoke_audio(): i64 {
         return 0
     }
     backend.pump()
-    if (audio_voice_live() < 1) {
+    if (Audio.voice_live_get() < 1) {
         return 0
     }
     backend.stop(voice2)
-    if (audio_voice_live() != 0) {
+    if (Audio.voice_live_get() != 0) {
         return 0
     }
-    if (audio_stop_count() < 1) {
+    if (Audio.stop_count_get() < 1) {
         return 0
     }
     backend.set_master(1000)
     backend.set_bus(AUDIO_BUS_MUSIC, 500)
     backend.mute(1)
-    if (audio_muted() == 0) {
+    if (Audio.muted_get() == 0) {
         return 0
     }
     backend.stop_all()
-    audio_clip_release(clip)
-    if (audio_clip_live() != 0) {
+    Audio.clip_release(clip)
+    if (Audio.clip_live_get() != 0) {
         return 0
     }
     // StreamAudio cast still works against the same free-fn mixer.
@@ -655,7 +655,7 @@ fn smoke_audio(): i64 {
 // Write a 2×2 P6 PPM (solid r,g,b) under content root. Returns 1 on ok.
 fn smoke_write_ppm2(rel: *byte, r: i64, g: i64, b: i64): i64 {
     var path_buf: [4096]u8
-    val pn = fs_content_path(rel, path_buf[..].ptr, 4096)
+    val pn = Fs.content_path(rel, path_buf[..].ptr, 4096)
     if (pn < 1) {
         return 0
     }
@@ -694,7 +694,7 @@ fn smoke_write_ppm2(rel: *byte, r: i64, g: i64, b: i64): i64 {
 // Write a tiny two-triangle OBJ (or one-triangle) under content root.
 fn smoke_write_obj(rel: *byte, two_tris: i64): i64 {
     var path_buf: [4096]u8
-    val pn = fs_content_path(rel, path_buf[..].ptr, 4096)
+    val pn = Fs.content_path(rel, path_buf[..].ptr, 4096)
     if (pn < 1) {
         return 0
     }
@@ -717,29 +717,29 @@ fn smoke_write_obj(rel: *byte, two_tris: i64): i64 {
 
 // Prove L2: debug hot-reload for PPM registry handle + content mesh (file change + mtime bump + cancel).
 fn smoke_hot_reload(): i64 {
-    if (assets_init(16) == 0) {
+    if (Assets.init(16) == 0) {
         return 0
     }
     // Ensure pack is not masking loose smoke files.
-    pack_unmount()
+    Pack.unmount()
     if (smoke_write_ppm2(c"content/smoke-l2.ppm" as *byte, 255, 0, 0) == 0) {
         return 0
     }
-    assets_debug_hot_reload(1)
-    if (assets_debug_hot_reload_on() == 0) {
+    Assets.debug_hot_reload(1)
+    if (Assets.debug_hot_reload_on() == 0) {
         return 0
     }
-    val h = assets_load_ppm(c"content/smoke-l2.ppm" as *byte)
+    val h = Assets.load_ppm(c"content/smoke-l2.ppm" as *byte)
     if (h < 0) {
         return 0
     }
-    if (assets_kind_of(h) != ASSET_KIND_PPM) {
+    if (Assets.kind_of(h) != ASSET_KIND_PPM) {
         return 0
     }
-    if (assets_width_of(h) != 2 || assets_height_of(h) != 2) {
+    if (Assets.width_of(h) != 2 || Assets.height_of(h) != 2) {
         return 0
     }
-    val pix0 = assets_data_of(h)
+    val pix0 = Assets.data_of(h)
     if (pix0 == null) {
         return 0
     }
@@ -747,8 +747,8 @@ fn smoke_hot_reload(): i64 {
     if ((pix0[2] & 255) != 255 || (pix0[1] & 255) != 0) {
         return 0
     }
-    val gen0 = assets_gen_of(h)
-    val mt0 = assets_mtime_of(h)
+    val gen0 = Assets.gen_of(h)
+    val mt0 = Assets.mtime_of(h)
     if (mt0 == 0) {
         return 0
     }
@@ -756,19 +756,19 @@ fn smoke_hot_reload(): i64 {
     if (smoke_write_ppm2(c"content/smoke-l2.ppm" as *byte, 0, 255, 0) == 0) {
         return 0
     }
-    val n1 = assets_hot_reload_poll()
+    val n1 = Assets.hot_reload_poll()
     if (n1 < 1) {
         return 0
     }
-    val gen1 = assets_gen_of(h)
+    val gen1 = Assets.gen_of(h)
     if (gen1 == gen0) {
         return 0
     }
-    val mt1 = assets_mtime_of(h)
+    val mt1 = Assets.mtime_of(h)
     if (mt1 == mt0 || mt1 == 0) {
         return 0
     }
-    val pix1 = assets_data_of(h)
+    val pix1 = Assets.data_of(h)
     if (pix1 == null) {
         return 0
     }
@@ -777,92 +777,92 @@ fn smoke_hot_reload(): i64 {
         return 0
     }
     // Simulated mtime bump without rewriting.
-    if (assets_debug_bump_mtime(h) == 0) {
+    if (Assets.debug_bump_mtime(h) == 0) {
         return 0
     }
-    if (assets_mtime_of(h) != 0) {
+    if (Assets.mtime_of(h) != 0) {
         return 0
     }
-    val n2 = assets_hot_reload_poll()
+    val n2 = Assets.hot_reload_poll()
     if (n2 < 1) {
         return 0
     }
-    val gen2 = assets_gen_of(h)
+    val gen2 = Assets.gen_of(h)
     if (gen2 == gen1) {
         return 0
     }
     // Cancel in-flight async when reload hits the same path.
     var out: [64]u8
-    if (assets_request_ppm(h, assets_path_of(h), out[..].ptr, 64) == 0) {
+    if (AssetReq.request_ppm(h, Assets.path_of(h), out[..].ptr, 64) == 0) {
         // Busy is fine — still prove cancel helper path via bump+reload
     }
-    if (assets_debug_bump_mtime(h) == 0) {
+    if (Assets.debug_bump_mtime(h) == 0) {
         return 0
     }
-    if (assets_reload(h) == 0) {
+    if (Assets.reload(h) == 0) {
         return 0
     }
     // After cancel+reload, async slot should not stay PENDING forever.
-    assets_poll()
+    AssetReq.poll()
     // Mesh content hot-reload (singleton SoA, same debug gate).
     if (smoke_write_obj(c"content/smoke-l2.obj" as *byte, 0) == 0) {
         return 0
     }
-    if (mesh_load_content(c"content/smoke-l2.obj" as *byte) != 0) {
+    if (Mesh.load_content(c"content/smoke-l2.obj" as *byte) != 0) {
         return 0
     }
-    if (mesh_vert_count() != 3 || mesh_tri_count() != 1) {
+    if (Mesh.vert_count() != 3 || Mesh.tri_count() != 1) {
         return 0
     }
-    val mgen0 = mesh_gen_of()
+    val mgen0 = Mesh.gen_of()
     if (smoke_write_obj(c"content/smoke-l2.obj" as *byte, 1) == 0) {
         return 0
     }
-    val mn = assets_hot_reload_poll()
+    val mn = Assets.hot_reload_poll()
     if (mn < 1) {
         return 0
     }
-    if (mesh_tri_count() != 2) {
+    if (Mesh.tri_count() != 2) {
         return 0
     }
-    if (mesh_gen_of() == mgen0) {
+    if (Mesh.gen_of() == mgen0) {
         return 0
     }
     // Debug off → poll is a no-op even after bump.
-    assets_debug_hot_reload(0)
-    if (assets_debug_bump_mtime(h) == 0) {
+    Assets.debug_hot_reload(0)
+    if (Assets.debug_bump_mtime(h) == 0) {
         return 0
     }
-    if (mesh_debug_bump_mtime() == 0) {
+    if (Mesh.debug_bump_mtime() == 0) {
         return 0
     }
-    if (assets_hot_reload_poll() != 0) {
+    if (Assets.hot_reload_poll() != 0) {
         return 0
     }
-    assets_release(h)
+    Assets.release(h)
     return 1
 }
 
 // Prove M2 registry + M6 JPK pack (multi-handle + pack-over-content reads).
 fn smoke_assets_pack(): i64 {
-    if (assets_init(16) == 0) {
+    if (Assets.init(16) == 0) {
         return 0
     }
     // Loose content under content/ via fs content root.
-    val h_loose = assets_load_raw(c"content/smoke-m2.txt" as *byte)
+    val h_loose = Assets.load_raw(c"content/smoke-m2.txt" as *byte)
     if (h_loose < 0) {
         return 0
     }
-    if (assets_status_of(h_loose) != ASSET_READY) {
+    if (Assets.status_of(h_loose) != ASSET_READY) {
         return 0
     }
-    if (assets_kind_of(h_loose) != ASSET_KIND_RAW) {
+    if (Assets.kind_of(h_loose) != ASSET_KIND_RAW) {
         return 0
     }
-    if (assets_nbytes_of(h_loose) < 8) {
+    if (Assets.nbytes_of(h_loose) < 8) {
         return 0
     }
-    val loose_ptr = assets_data_of(h_loose)
+    val loose_ptr = Assets.data_of(h_loose)
     if (loose_ptr == null) {
         return 0
     }
@@ -871,52 +871,52 @@ fn smoke_assets_pack(): i64 {
         return 0
     }
     // Mount demo-owned JPK next to binary (cooked by scripts/pack-assets.py).
-    if (pack_mount_content(c"content.jpk" as *byte) == 0) {
+    if (Pack.mount_content(c"content.jpk" as *byte) == 0) {
         return 0
     }
-    if (pack_ok() == 0 || pack_count() < 2) {
+    if (Pack.ok() == 0 || Pack.count() < 2) {
         return 0
     }
-    if (pack_exists(c"smoke-m2.txt" as *byte) == 0) {
+    if (Pack.exists(c"smoke-m2.txt" as *byte) == 0) {
         return 0
     }
-    if (pack_exists(c"checker.ppm" as *byte) == 0) {
+    if (Pack.exists(c"checker.ppm" as *byte) == 0) {
         return 0
     }
     // Second handle from pack path (pack wins over loose when mounted).
-    val h_pack = assets_load_raw(c"smoke-m2.txt" as *byte)
+    val h_pack = Assets.load_raw(c"smoke-m2.txt" as *byte)
     if (h_pack < 0 || h_pack == h_loose) {
         return 0
     }
-    if (assets_live_count() < 2) {
+    if (Assets.live_count() < 2) {
         return 0
     }
-    val h_ppm = assets_load_ppm(c"checker.ppm" as *byte)
+    val h_ppm = Assets.load_ppm(c"checker.ppm" as *byte)
     if (h_ppm < 0) {
         return 0
     }
-    if (assets_kind_of(h_ppm) != ASSET_KIND_PPM) {
+    if (Assets.kind_of(h_ppm) != ASSET_KIND_PPM) {
         return 0
     }
-    if (assets_width_of(h_ppm) != 16 || assets_height_of(h_ppm) != 16) {
+    if (Assets.width_of(h_ppm) != 16 || Assets.height_of(h_ppm) != 16) {
         return 0
     }
-    if (assets_nbytes_of(h_ppm) != 16 * 16 * 4) {
+    if (Assets.nbytes_of(h_ppm) != 16 * 16 * 4) {
         return 0
     }
-    if (assets_data_of(h_ppm) == null) {
+    if (Assets.data_of(h_ppm) == null) {
         return 0
     }
     // Release one handle; others stay live.
-    assets_release(h_loose)
-    if (assets_alive(h_loose) != 0) {
+    Assets.release(h_loose)
+    if (Assets.alive(h_loose) != 0) {
         return 0
     }
-    if (assets_alive(h_pack) == 0 || assets_alive(h_ppm) == 0) {
+    if (Assets.alive(h_pack) == 0 || Assets.alive(h_ppm) == 0) {
         return 0
     }
-    pack_unmount()
-    if (pack_ok() != 0) {
+    Pack.unmount()
+    if (Pack.ok() != 0) {
         return 0
     }
     return 1
@@ -924,50 +924,50 @@ fn smoke_assets_pack(): i64 {
 
 // Prove L3: DLC/mod overlay pack — later JPK overrides earlier paths; new paths appear.
 fn smoke_mod_overlay(): i64 {
-    if (assets_init(16) == 0) {
+    if (Assets.init(16) == 0) {
         return 0
     }
-    pack_unmount()
+    Pack.unmount()
     // Overlay without a base must fail.
-    if (pack_overlay_content(c"mod.jpk" as *byte) != 0) {
+    if (Pack.overlay_content(c"mod.jpk" as *byte) != 0) {
         return 0
     }
-    if (pack_layer_count() != 0) {
+    if (Pack.layer_count() != 0) {
         return 0
     }
     // Base ship pack.
-    if (pack_mount_content(c"content.jpk" as *byte) == 0) {
+    if (Pack.mount_content(c"content.jpk" as *byte) == 0) {
         return 0
     }
-    if (pack_ok() == 0 || pack_layer_count() != 1) {
+    if (Pack.ok() == 0 || Pack.layer_count() != 1) {
         return 0
     }
     // Path only in the overlay is absent from base.
-    if (pack_exists(c"smoke-l3.txt" as *byte) != 0) {
+    if (Pack.exists(c"smoke-l3.txt" as *byte) != 0) {
         return 0
     }
     // DLC/mod overlay (demo-owned mod.jpk cooked from content_l3/).
-    if (pack_overlay_content(c"mod.jpk" as *byte) == 0) {
+    if (Pack.overlay_content(c"mod.jpk" as *byte) == 0) {
         return 0
     }
-    if (pack_layer_count() != 2) {
+    if (Pack.layer_count() != 2) {
         return 0
     }
-    if (pack_exists(c"smoke-l3.txt" as *byte) == 0) {
+    if (Pack.exists(c"smoke-l3.txt" as *byte) == 0) {
         return 0
     }
-    if (pack_exists(c"smoke-m2.txt" as *byte) == 0) {
+    if (Pack.exists(c"smoke-m2.txt" as *byte) == 0) {
         return 0
     }
     // New path loads from overlay only.
-    val h_new = assets_load_raw(c"smoke-l3.txt" as *byte)
+    val h_new = Assets.load_raw(c"smoke-l3.txt" as *byte)
     if (h_new < 0) {
         return 0
     }
-    if (assets_nbytes_of(h_new) < 10) {
+    if (Assets.nbytes_of(h_new) < 10) {
         return 0
     }
-    val new_ptr = assets_data_of(h_new)
+    val new_ptr = Assets.data_of(h_new)
     if (new_ptr == null) {
         return 0
     }
@@ -976,14 +976,14 @@ fn smoke_mod_overlay(): i64 {
         return 0
     }
     // Overridden path: base was "hybrid-m2-…"; overlay is "hybrid-l3-override!\n".
-    val h_ovr = assets_load_raw(c"smoke-m2.txt" as *byte)
+    val h_ovr = Assets.load_raw(c"smoke-m2.txt" as *byte)
     if (h_ovr < 0 || h_ovr == h_new) {
         return 0
     }
-    if (assets_nbytes_of(h_ovr) != 20) {
+    if (Assets.nbytes_of(h_ovr) != 20) {
         return 0
     }
-    val ovr_ptr = assets_data_of(h_ovr)
+    val ovr_ptr = Assets.data_of(h_ovr)
     if (ovr_ptr == null) {
         return 0
     }
@@ -992,21 +992,21 @@ fn smoke_mod_overlay(): i64 {
         return 0
     }
     // Remount base alone clears overlays.
-    if (pack_mount_content(c"content.jpk" as *byte) == 0) {
+    if (Pack.mount_content(c"content.jpk" as *byte) == 0) {
         return 0
     }
-    if (pack_layer_count() != 1) {
+    if (Pack.layer_count() != 1) {
         return 0
     }
-    if (pack_exists(c"smoke-l3.txt" as *byte) != 0) {
+    if (Pack.exists(c"smoke-l3.txt" as *byte) != 0) {
         return 0
     }
-    pack_unmount()
-    if (pack_ok() != 0 || pack_layer_count() != 0) {
+    Pack.unmount()
+    if (Pack.ok() != 0 || Pack.layer_count() != 0) {
         return 0
     }
-    assets_release(h_new)
-    assets_release(h_ovr)
+    Assets.release(h_new)
+    Assets.release(h_ovr)
     return 1
 }
 
@@ -1205,14 +1205,14 @@ fn main() {
     jobs_set_serial(1)
     jobs_init_pool(1)
 
-    if (fs_init() == 0) {
+    if (Fs.init() == 0) {
         panic("hybrid_demo fs_init failed\n")
     }
     // Demo-owned content root (JOG-268): run from examples/hybrid_demo so "." sees seed/jog.mod.
-    if (fs_set_content_root(c"." as *byte) == 0) {
+    if (Fs.set_content_root(c"." as *byte) == 0) {
         panic("hybrid_demo fs_set_content_root failed\n")
     }
-    if (fs_ensure_user_root(c"jogengine-hybrid" as *byte) == 0) {
+    if (Fs.ensure_user_root(c"jogengine-hybrid" as *byte) == 0) {
         panic("hybrid_demo fs_ensure_user_root failed\n")
     }
 
@@ -1241,36 +1241,36 @@ fn main() {
     if (phys_init(PHYS_DEFAULT_TILE, 16, 16) == 0) {
         panic("hybrid_demo phys_init failed\n")
     }
-    if (gfx_init(FB_W, FB_H) == 0) {
+    if (Gfx.init(FB_W, FB_H) == 0) {
         panic("hybrid_demo gfx_init failed\n")
     }
-    if (input_init() == 0) {
+    if (Input.init() == 0) {
         panic("hybrid_demo input_init failed\n")
     }
-    if (mapui_init() == 0) {
+    if (MapUi.init() == 0) {
         panic("hybrid_demo mapui_init failed\n")
     }
-    if (look_init() == 0) {
+    if (Look.init() == 0) {
         panic("hybrid_demo look_init failed\n")
     }
     // Demo wires all system knobs from outside (engine ships defaults only).
-    look_set_sensitivity(0.003, 0.35)
-    look_set_pitch_limits(-85.0, 85.0)
-    look_set_invert_yaw(0)
-    look_set_default_pitch(-18.0)
+    Look.set_sensitivity(0.003, 0.35)
+    Look.set_pitch_limits(-85.0, 85.0)
+    Look.set_invert_yaw(0)
+    Look.set_default_pitch(-18.0)
     // M5: demo-owned action binds (defaults match prior W/A/S/D + M).
-    input_bind(ACTION_MOVE_FORWARD, Scancode.W as i64)
-    input_bind(ACTION_STRAFE_LEFT, Scancode.A as i64)
-    input_bind(ACTION_MOVE_BACK, Scancode.S as i64)
-    input_bind(ACTION_STRAFE_RIGHT, Scancode.D as i64)
-    input_bind(ACTION_TOGGLE_MAP, Scancode.M as i64)
-    input_set_mode(INPUT_MODE_PLAY)
+    Input.bind(ACTION_MOVE_FORWARD, Scancode.W as i64)
+    Input.bind(ACTION_STRAFE_LEFT, Scancode.A as i64)
+    Input.bind(ACTION_MOVE_BACK, Scancode.S as i64)
+    Input.bind(ACTION_STRAFE_RIGHT, Scancode.D as i64)
+    Input.bind(ACTION_TOGGLE_MAP, Scancode.M as i64)
+    Input.set_mode(INPUT_MODE_PLAY)
     // 16×16 map @ 5px → 80×80 panel fits in 160×100 fb.
-    mapui_set_layout(8, 8, 5)
-    mapui_set_palette(MAPUI_WALL_ARGB, MAPUI_FLOOR_ARGB, MAPUI_EMPTY_ARGB, MAPUI_PLAYER_ARGB, MAPUI_PANEL_ARGB, MAPUI_BORDER_ARGB)
-    gfx_set_cube_half(0.28)
-    gfx_set_palette_3d(GFX_CLEAR_ARGB, GFX_FLOOR_ARGB, GFX_WALL0_ARGB, GFX_WALL1_ARGB)
-    gfx_set_palette_2d(GFX_2D_EMPTY, GFX_2D_FLOOR, GFX_2D_WALL, MAPUI_PLAYER_ARGB)
+    MapUi.set_layout(8, 8, 5)
+    MapUi.set_palette(MAPUI_WALL_ARGB, MAPUI_FLOOR_ARGB, MAPUI_EMPTY_ARGB, MAPUI_PLAYER_ARGB, MAPUI_PANEL_ARGB, MAPUI_BORDER_ARGB)
+    Gfx.set_cube_half(0.28)
+    Gfx.set_palette_3d(GFX_CLEAR_ARGB, GFX_FLOOR_ARGB, GFX_WALL0_ARGB, GFX_WALL1_ARGB)
+    Gfx.set_palette_2d(GFX_2D_EMPTY, GFX_2D_FLOOR, GFX_2D_WALL, MAPUI_PLAYER_ARGB)
     if (hybrid_seed_scene(&scene) == 0) {
         panic("hybrid_demo seed failed\n")
     }
@@ -1284,17 +1284,17 @@ fn main() {
     }
     g_player = player
     // Smoke starts near west border facing -X so held W walks into the wall.
-    if (nav_init(1.5, 2.5, 0.0 - 1.0, 0.0) == 0) {
+    if (Nav.init(1.5, 2.5, 0.0 - 1.0, 0.0) == 0) {
         panic("hybrid_demo nav_init failed\n")
     }
-    nav_set_speed(3.0)
-    nav_set_radius(0.25)
-    nav_set_plane_scale(0.66)
-    nav_set_eye_z(0.5)
+    Nav.set_speed(3.0)
+    Nav.set_radius(0.25)
+    Nav.set_plane_scale(0.66)
+    Nav.set_eye_z(0.5)
     // Slight look-down so the horizon sits above mid-screen.
-    look_apply_default_pitch()
-    nav_bind_camera()
-    nav_sync_world(&world, player)
+    Look.apply_default_pitch()
+    Nav.bind_camera()
+    Nav.sync_world(&world, player)
 
     // S5: Bevy Plugin-style hybrid register (hooks + PhaseQueue POLL/SIM/PRESENT).
     hybrid_bind(&scene, &world, player)
@@ -1312,7 +1312,7 @@ fn main() {
         panic("hybrid_demo PhaseQueue short after hybrid_register\n")
     }
 
-    if (plat_sdl_init_video() == 0) {
+    if (Plat.sdl_init_video() == 0) {
         panic("hybrid_demo SDL Init failed\n")
     }
     var shell = sdl_shell_open(c"JogEngine hybrid_demo", WIN_W, WIN_H, FB_W32, FB_H32)
@@ -1320,8 +1320,8 @@ fn main() {
         panic("hybrid_demo sdl_shell_open failed\n")
     }
 
-    gfx_set_backend(GFX_BACKEND_CPU)
-    gfx_set_view(GFX_VIEW_3D)
+    Gfx.set_backend(GFX_BACKEND_CPU)
+    Gfx.set_view(GFX_VIEW_3D)
 
     // Smoke ignores device relative deltas (bus-driven look only).
     var platform = sdl_platform(WIN_W as i64, WIN_H as i64, FB_W, FB_H, smoke)
@@ -1344,11 +1344,11 @@ fn main() {
     app_reset_counters()
     bus_reset_dispatch_counts()
     phys_reset_stats()
-    nav_reset_stats()
-    look_reset_stats()
-    gfx_reset_stats()
-    mapui_reset_stats()
-    input_reset_stats()
+    Nav.reset_stats()
+    Look.reset_stats()
+    Gfx.reset_stats()
+    MapUi.reset_stats()
+    Input.reset_stats()
     poll_hits = 0
     sim_hits = 0
     present_hits = 0
@@ -1410,20 +1410,20 @@ fn main() {
             panic("hybrid_demo archetype SoA failed\n")
         }
         // Re-pose after resolve smoke (which may leave phys_out dirty).
-        nav_set_pose(1.5, 2.5, 0.0 - 1.0, 0.0)
-        look_apply_default_pitch()
-        nav_bind_camera()
-        nav_sync_world(&world, player)
+        Nav.set_pose(1.5, 2.5, 0.0 - 1.0, 0.0)
+        Look.apply_default_pitch()
+        Nav.bind_camera()
+        Nav.sync_world(&world, player)
         // Default pitch is slightly down (negative) and within clamp.
-        if (look_invert_yaw() != 0) {
+        if (Look.invert_yaw() != 0) {
             panic("hybrid_demo yaw invert default\n")
         }
-        val def_p = look_default_pitch_get()
-        val def_under = look_pitch_min_get() - def_p
+        val def_p = Look.default_pitch_get()
+        val def_under = Look.pitch_min_get() - def_p
         if (def_under > 0.0) {
             panic("hybrid_demo default pitch below min\n")
         }
-        val def_over = def_p - look_pitch_max_get()
+        val def_over = def_p - Look.pitch_max_get()
         if (def_over > 0.0) {
             panic("hybrid_demo default pitch above max\n")
         }
@@ -1432,13 +1432,13 @@ fn main() {
         if (def_sum > 1.0 || def_sum < -1.0) {
             panic("hybrid_demo default pitch not ~-18\n")
         }
-        if (look_pitch() != def_p) {
+        if (Look.pitch() != def_p) {
             panic("hybrid_demo default pitch not applied\n")
         }
     }
 
     var pix: []u8
-    pix.ptr = gfx_fb_ptr()
+    pix.ptr = Gfx.fb_ptr()
     pix.len = FB_BYTES
 
     var frames: i64 = 0
@@ -1450,10 +1450,10 @@ fn main() {
             break
         }
         // Apply mouse lock policy from mapui (unlock while overlay open).
-        sdl_shell_sync_mouse(&shell, mapui_wants_mouse_lock())
+        sdl_shell_sync_mouse(&shell, MapUi.wants_mouse_lock())
 
         // PresentBackend fb (+ map overlay) → window via stock soft present.
-        if (gfx_fb_ptr() != null) {
+        if (Gfx.fb_ptr() != null) {
             sdl_shell_present(&shell, pix, 28, 32, 40, 255)
         } else {
             var empty: []u8
@@ -1544,75 +1544,75 @@ fn main() {
             panic("hybrid_demo bus_dispatch RENDER short\n")
         }
         // Action map: W bound to MOVE_FORWARD; held W via bus walked into the west wall.
-        if (input_ok() == 0) {
+        if (Input.ok() == 0) {
             panic("hybrid_demo input not ready\n")
         }
-        if (input_bound_scancode(ACTION_MOVE_FORWARD) != (Scancode.W as i64)) {
+        if (Input.bound_scancode(ACTION_MOVE_FORWARD) != (Scancode.W as i64)) {
             panic("hybrid_demo move bind missing\n")
         }
-        if (input_bound_scancode(ACTION_TOGGLE_MAP) != (Scancode.M as i64)) {
+        if (Input.bound_scancode(ACTION_TOGGLE_MAP) != (Scancode.M as i64)) {
             panic("hybrid_demo map bind missing\n")
         }
-        if (input_press_count(ACTION_MOVE_FORWARD) < 1) {
+        if (Input.press_count_get(ACTION_MOVE_FORWARD) < 1) {
             panic("hybrid_demo move action press missing\n")
         }
-        if (nav_keys() < 1) {
+        if (Nav.keys() < 1) {
             panic("hybrid_demo nav keys missing\n")
         }
-        if (nav_moves() < 1) {
+        if (Nav.moves() < 1) {
             panic("hybrid_demo nav move missing\n")
         }
-        if (nav_hits() < 1) {
+        if (Nav.hits() < 1) {
             panic("hybrid_demo nav wall hit missing\n")
         }
-        if (nav_pos_x() >= 1.5) {
+        if (Nav.pos_x() >= 1.5) {
             panic("hybrid_demo nav did not advance west\n")
         }
-        if (nav_ok() == 0) {
+        if (Nav.ok() == 0) {
             panic("hybrid_demo nav not ready\n")
         }
         // Mouse look: yaw via bus + pitch clamp at configured max.
-        if (look_ok() == 0) {
+        if (Look.ok() == 0) {
             panic("hybrid_demo look not ready\n")
         }
-        if (look_moves() < 2) {
+        if (Look.moves() < 2) {
             panic("hybrid_demo look moves missing\n")
         }
-        if (look_yaw_frames_get() < 1) {
+        if (Look.yaw_frames_get() < 1) {
             panic("hybrid_demo look yaw missing\n")
         }
-        if (look_pitch_frames_get() < 1) {
+        if (Look.pitch_frames_get() < 1) {
             panic("hybrid_demo look pitch missing\n")
         }
-        if (look_clamps() < 1) {
+        if (Look.clamps() < 1) {
             panic("hybrid_demo look pitch clamp missing\n")
         }
-        if (look_pitch() != look_pitch_min_get()) {
+        if (Look.pitch() != Look.pitch_min_get()) {
             panic("hybrid_demo look pitch not at min clamp\n")
         }
         // Prove replaceable LookController seam (extra yaw) + invert toggle.
         // Map may still be open from smoke; force PLAY so look consumes mode correctly.
-        input_set_mode(INPUT_MODE_PLAY)
-        val dir_x_before = nav_dir_x_get()
-        val dir_y_before = nav_dir_y_get()
+        Input.set_mode(INPUT_MODE_PLAY)
+        val dir_x_before = Nav.dir_x_get()
+        val dir_y_before = Nav.dir_y_get()
         look_ctrl.on_mouse_move(10, 0)
-        if (look_ctrl.pitch() != look_pitch()) {
+        if (look_ctrl.pitch() != Look.pitch()) {
             panic("hybrid_demo look_ctrl pitch mismatch\n")
         }
-        if (nav_dir_x_get() == dir_x_before && nav_dir_y_get() == dir_y_before) {
+        if (Nav.dir_x_get() == dir_x_before && Nav.dir_y_get() == dir_y_before) {
             panic("hybrid_demo look_ctrl yaw noop\n")
         }
-        val dir_x_nat = nav_dir_x_get()
-        val dir_y_nat = nav_dir_y_get()
+        val dir_x_nat = Nav.dir_x_get()
+        val dir_y_nat = Nav.dir_y_get()
         // Invert should rotate the opposite way for the same +dx.
-        look_set_invert_yaw(1)
+        Look.set_invert_yaw(1)
         look_ctrl.on_mouse_move(10, 0)
-        if (nav_dir_x_get() == dir_x_nat && nav_dir_y_get() == dir_y_nat) {
+        if (Nav.dir_x_get() == dir_x_nat && Nav.dir_y_get() == dir_y_nat) {
             panic("hybrid_demo yaw invert noop\n")
         }
-        look_set_invert_yaw(0)
-        if (mapui_visible() != 0) {
-            input_set_mode(INPUT_MODE_MAP)
+        Look.set_invert_yaw(0)
+        if (MapUi.visible() != 0) {
+            Input.set_mode(INPUT_MODE_MAP)
         }
         // Prove replaceable nav / GraphicsBackend / PresentBackend seams.
         nav_ctrl.step(&scene, 0.0)
@@ -1622,62 +1622,62 @@ fn main() {
         present_backend.begin_frame(&scene, 0.0)
         present_backend.present_3d(&scene, 0.0)
         present_backend.end_frame(&scene, 0.0)
-        if (gfx_presents() < SMOKE_FRAMES) {
+        if (Gfx.presents() < SMOKE_FRAMES) {
             panic("hybrid_demo gfx present short\n")
         }
-        if (gfx_cubes() < 1) {
+        if (Gfx.cubes() < 1) {
             panic("hybrid_demo gfx cubes missing\n")
         }
-        if (gfx_walls() < 1) {
+        if (Gfx.walls() < 1) {
             panic("hybrid_demo gfx walls missing\n")
         }
-        if (gfx_dda_columns() < 1) {
+        if (Gfx.dda_columns() < 1) {
             panic("hybrid_demo DDA columns missing\n")
         }
-        if (gfx_backend_id() != GFX_BACKEND_CPU) {
+        if (Gfx.backend_id() != GFX_BACKEND_CPU) {
             panic("hybrid_demo backend not CPU\n")
         }
-        if (gfx_view_mode() != GFX_VIEW_3D) {
+        if (Gfx.view_mode() != GFX_VIEW_3D) {
             panic("hybrid_demo view not 3D\n")
         }
         // 2D view path smoke, then restore 3D.
-        gfx_set_view(GFX_VIEW_2D)
-        gfx_present(&scene, 0.0)
-        if (gfx_tiles_2d() < 1) {
+        Gfx.set_view(GFX_VIEW_2D)
+        Gfx.present(&scene, 0.0)
+        if (Gfx.tiles_2d_get() < 1) {
             panic("hybrid_demo 2D tiles missing\n")
         }
-        gfx_set_view(GFX_VIEW_3D)
+        Gfx.set_view(GFX_VIEW_3D)
         // Vulkan-shaped stub selectable (still draws CPU until GPU binds).
-        gfx_set_backend(GFX_BACKEND_VULKAN)
+        Gfx.set_backend(GFX_BACKEND_VULKAN)
         var vk = gfx_vulkan_present()
         var vk_pb = vk as PresentBackend
         vk_pb.begin_frame(&scene, 0.0)
         vk_pb.present_3d(&scene, 0.0)
         vk_pb.end_frame(&scene, 0.0)
-        if (gfx_backend_id() != GFX_BACKEND_VULKAN) {
+        if (Gfx.backend_id() != GFX_BACKEND_VULKAN) {
             panic("hybrid_demo vulkan backend id\n")
         }
-        gfx_set_backend(GFX_BACKEND_CPU)
-        if (gfx_ok() == 0) {
+        Gfx.set_backend(GFX_BACKEND_CPU)
+        if (Gfx.ok() == 0) {
             panic("hybrid_demo gfx not ready\n")
         }
         // M map overlay: toggled open via bus; mouse unlocked while visible.
-        if (mapui_ok() == 0) {
+        if (MapUi.ok() == 0) {
             panic("hybrid_demo mapui not ready\n")
         }
-        if (mapui_toggles() < 1) {
+        if (MapUi.toggles() < 1) {
             panic("hybrid_demo map toggle missing\n")
         }
-        if (mapui_visible() == 0) {
+        if (MapUi.visible() == 0) {
             panic("hybrid_demo map not open\n")
         }
-        if (mapui_opens() < 1) {
+        if (MapUi.opens() < 1) {
             panic("hybrid_demo map open count\n")
         }
-        if (mapui_draws() < 1) {
+        if (MapUi.draws() < 1) {
             panic("hybrid_demo map draw missing\n")
         }
-        if (mapui_wants_mouse_lock() != 0) {
+        if (MapUi.wants_mouse_lock() != 0) {
             panic("hybrid_demo mouse still locked with map open\n")
         }
         if (shell.mouse_lock != 0) {
@@ -1692,24 +1692,24 @@ fn main() {
         if (map_ctrl.wants_mouse_lock() == 0) {
             panic("hybrid_demo mouse unlock policy after close\n")
         }
-        if (mapui_closes() < 1) {
+        if (MapUi.closes() < 1) {
             panic("hybrid_demo map close count\n")
         }
         // Click edit: create then destroy at (6,6) via bus mouse while map open.
-        if (mapui_creates() < 1) {
+        if (MapUi.creates() < 1) {
             panic("hybrid_demo map click create missing\n")
         }
-        if (mapui_destroys() < 1) {
+        if (MapUi.destroys() < 1) {
             panic("hybrid_demo map click destroy missing\n")
         }
         if (level_get(&scene, 6, 6) != LEVEL_TILE_FLOOR) {
             panic("hybrid_demo click-edit tile not floor\n")
         }
-        if (mapui_last_tile_x() != 6 || mapui_last_tile_y() != 6) {
+        if (MapUi.last_tile_x() != 6 || MapUi.last_tile_y() != 6) {
             panic("hybrid_demo click tile coords\n")
         }
         // Prove MapUiController.on_click seam + live dirty after reopen.
-        mapui_set_open(1)
+        MapUi.set_open(1)
         if (map_ctrl.on_click(&scene, 8 + 7 * 5 + 2, 8 + 7 * 5 + 2) != MAPUI_CLICK_CREATE) {
             panic("hybrid_demo on_click create failed\n")
         }
@@ -1724,5 +1724,5 @@ fn main() {
 
     print("hybrid_demo exit\n")
     sdl_shell_close(&shell)
-    plat_sdl_quit()
+    Plat.sdl_quit()
 }
