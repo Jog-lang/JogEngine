@@ -14,7 +14,7 @@ Reusable CPU-3D packages for Jog (`module jog_engine`, `kind library`) plus a Wo
 JogEngine/
   jog.mod                 # export …/look/graphics/mapui/hybrid/…
   docs/hybrid-systems.md  # hybrid 2D/3D systems map (scene…mapui + hybrid_demo)
-  engine/math/ time/ core/ world/ app/ fs/ platform_sdl/ scene/ bus/ level/ physics/ nav/ look/
+  engine/math/ time/ core/ world/ (L4 archetypes) app/ fs/ platform_sdl/ scene/ bus/ level/ physics/ nav/ look/
   engine/graphics/ mapui/ hybrid/ jobs/ assets/ msg/ collision/ render2d/ (UI kit) render3d/ audio/ persist/
   deps/jog_sdl-*.jogz     # packed JogSDL (gitignored; scripts/pack-deps.sh)
   examples/core_loop/     # Clock/System/PhaseQueue/World/App smoke

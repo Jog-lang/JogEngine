@@ -135,7 +135,18 @@ fn empty_world(): World {
         t3_y: null,
         t3_z: null,
         t3_yaw: null,
-        t3_pitch: null
+        t3_pitch: null,
+        e_mask: null,
+        e_arch: null,
+        e_row: null,
+        vel_x: null,
+        vel_y: null,
+        health: null,
+        tag: null,
+        arch_n: 0,
+        a_mask: null,
+        a_count: null,
+        a_ents: null
     )
 }
 
