@@ -8,7 +8,8 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) via `engine.hybrid` register |
 | Offline shell | `engine.fs` + `platform_sdl` + `assets` registry (+ debug hot-reload) + JPK1 pack stack (base + L3 overlays) + JLV1 level blobs + JPF1 prefabs + action map + audio clips + persist blobs + soft-FB UI kit + hybrid register |
-| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); gamepad |
+| GPU walls | `engine.render3d` `wall_mesh_*` + `r3d_gpu_upload_walls_from_scene`; hybrid `JOGENGINE_PRESENT=vulkan` |
+| Not covered | Full mesh collision rewrite (awaits Option 2 approval); gamepad |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
@@ -197,7 +198,7 @@ flowchart TB
 | Soft present | `platform_sdl.SdlShell` | Window + streaming texture; `sdl_shell_present` uploads soft ARGB fb. |
 | `PresentBackend` | `CpuPresent` / `VulkanPresent` | `begin_frame` / `present_2d` / `present_3d` / `end_frame`. Free helpers `gfx_begin_frame` / `gfx_end_frame` remain for non-iface call sites. |
 | `GraphicsBackend` | `SoftGraphics` → `gfx_present` | Hot path prefers `gfx_dispatch_present` (iface cast optional). |
-| Backend kind | `GFX_BACKEND_CPU` \| `VULKAN` | Vulkan-shaped stub still soft-draws until a real GPU bind. |
+| Backend kind | `GFX_BACKEND_CPU` \| `VULKAN` | Vulkan draws GPU wall meshes when `r3d_gpu_*` ready; else CPU DDA fallback. |
 
 `mapui` overlay ≠ `GFX_VIEW_2D`: overlay is a small panel on the 3D (or 2D) fb; view mode replaces the whole frame.
 
