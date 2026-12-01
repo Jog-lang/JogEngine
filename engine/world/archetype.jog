@@ -1,139 +1,134 @@
 // Archetype tables + query helpers on engine.world (offline Later L4).
 // Exact-mask SoA buckets: spawn/despawn, iterate archetypes matching a query mask.
-// Same package as world.jog — free procs only.
+// Same package as world.jog — `fn *World.…` methods.
 
-fn world_arch_find_or_add(w: *World, mask: i64): i64 {
-    if (w == null) {
-        return 0 - 1
-    }
+/** `World.arch_find_or_add` locate or allocate exact-mask archetype. @param mask @return ai or -1. */
+fn *World.arch_find_or_add(mask: i64): i64 {
     var i: i64 = 0
-    while (i < w.arch_n) {
-        if (world_peek64(w.a_mask, i) == mask) {
+    while (i < self.arch_n) {
+        if (world_peek64(self.a_mask, i) == mask) {
             return i
         }
         i = i + 1
     }
-    if (w.arch_n >= ARCH_CAP) {
+    if (self.arch_n >= ARCH_CAP) {
         return 0 - 1
     }
-    val ai = w.arch_n
-    world_poke64(w.a_mask, ai, mask)
-    world_poke64(w.a_count, ai, 0)
-    w.arch_n = ai + 1
+    val ai = self.arch_n
+    world_poke64(self.a_mask, ai, mask)
+    world_poke64(self.a_count, ai, 0)
+    self.arch_n = ai + 1
     return ai
 }
 
-fn world_arch_push(w: *World, ai: i64, id: i64): i64 {
-    if (w == null || ai < 0 || ai >= w.arch_n) {
+/** `World.arch_push` append entity id to archetype table. @param ai @param id @return 1 on ok. */
+fn *World.arch_push(ai: i64, id: i64): i64 {
+    if (ai < 0 || ai >= self.arch_n) {
         return 0
     }
-    val count = world_peek64(w.a_count, ai)
-    if (count < 0 || count >= w.cap) {
+    val count = world_peek64(self.a_count, ai)
+    if (count < 0 || count >= self.cap) {
         return 0
     }
-    val slot = ai * w.cap + count
-    world_poke64(w.a_ents, slot, id)
-    world_poke64(w.a_count, ai, count + 1)
-    world_poke64(w.e_arch, id, ai)
-    world_poke64(w.e_row, id, count)
+    val slot = ai * self.cap + count
+    world_poke64(self.a_ents, slot, id)
+    world_poke64(self.a_count, ai, count + 1)
+    world_poke64(self.e_arch, id, ai)
+    world_poke64(self.e_row, id, count)
     return 1
 }
 
-// Spawn into an exact-mask archetype. mask 0 == world_create (no table).
-// Returns entity id or -1 on full / archetype cap.
-fn world_spawn(w: *World, mask: i64): i64 {
-    if (w == null) {
-        return 0 - 1
-    }
+/** `World.spawn` into exact-mask archetype (`mask` 0 == create). @param mask @return id or -1. */
+fn *World.spawn(mask: i64): i64 {
     if (mask == 0) {
-        return world_create(w)
+        return self.create()
     }
-    val ai = world_arch_find_or_add(w, mask)
+    val ai = self.arch_find_or_add(mask)
     if (ai < 0) {
         return 0 - 1
     }
-    val id = world_create(w)
+    val id = self.create()
     if (id < 0) {
         return 0 - 1
     }
-    world_poke64(w.e_mask, id, mask)
-    if (world_arch_push(w, ai, id) == 0) {
-        world_destroy(w, id)
+    world_poke64(self.e_mask, id, mask)
+    if (self.arch_push(ai, id) == 0) {
+        self.destroy(id)
         return 0 - 1
     }
     return id
 }
 
-// Despawn = destroy (removes archetype row). Alias for clarity at call sites.
-fn world_despawn(w: *World, id: i64) {
-    world_destroy(w, id)
+/** `World.despawn` alias for destroy (removes archetype row). @param id. */
+fn *World.despawn(id: i64) {
+    self.destroy(id)
 }
 
-fn world_arch_mask(w: *World, ai: i64): i64 {
-    if (w == null || ai < 0 || ai >= w.arch_n) {
+/** `World.arch_mask` @param ai @return component mask for archetype table. */
+fn *World.arch_mask(ai: i64): i64 {
+    if (ai < 0 || ai >= self.arch_n) {
         return 0
     }
-    return world_peek64(w.a_mask, ai)
+    return world_peek64(self.a_mask, ai)
 }
 
-fn world_arch_len(w: *World, ai: i64): i64 {
-    if (w == null || ai < 0 || ai >= w.arch_n) {
+/** `World.arch_len` @param ai @return entity count in archetype table. */
+fn *World.arch_len(ai: i64): i64 {
+    if (ai < 0 || ai >= self.arch_n) {
         return 0
     }
-    return world_peek64(w.a_count, ai)
+    return world_peek64(self.a_count, ai)
 }
 
-fn world_arch_entity(w: *World, ai: i64, row: i64): i64 {
-    if (w == null || ai < 0 || ai >= w.arch_n) {
+/** `World.arch_entity` @param ai @param row @return entity id or -1. */
+fn *World.arch_entity(ai: i64, row: i64): i64 {
+    if (ai < 0 || ai >= self.arch_n) {
         return 0 - 1
     }
-    val count = world_peek64(w.a_count, ai)
+    val count = world_peek64(self.a_count, ai)
     if (row < 0 || row >= count) {
         return 0 - 1
     }
-    return world_peek64(w.a_ents, ai * w.cap + row)
+    return world_peek64(self.a_ents, ai * self.cap + row)
 }
 
-// Archetype matches query when it has every bit in `need` (superset).
-fn world_arch_matches(w: *World, ai: i64, need: i64): i64 {
-    if (w == null || ai < 0 || ai >= w.arch_n) {
+/** `World.arch_matches` @param ai @param need @return 1 when archetype has every bit in need. */
+fn *World.arch_matches(ai: i64, need: i64): i64 {
+    if (ai < 0 || ai >= self.arch_n) {
         return 0
     }
-    val m = world_peek64(w.a_mask, ai)
+    val m = world_peek64(self.a_mask, ai)
     if ((m & need) == need) {
         return 1
     }
     return 0
 }
 
-// Count live entities across archetypes matching `need` (superset query).
-fn world_query_count(w: *World, need: i64): i64 {
-    if (w == null) {
-        return 0
-    }
+/** `World.query_count` live entities across archetypes matching need. @param need @return count. */
+fn *World.query_count(need: i64): i64 {
     var total: i64 = 0
     var ai: i64 = 0
-    while (ai < w.arch_n) {
-        if (world_arch_matches(w, ai, need) != 0) {
-            total = total + world_peek64(w.a_count, ai)
+    while (ai < self.arch_n) {
+        if (self.arch_matches(ai, need) != 0) {
+            total = total + world_peek64(self.a_count, ai)
         }
         ai = ai + 1
     }
     return total
 }
 
-// Nth matching entity in archetype-iteration order (stable for a given world state).
-fn world_query_nth(w: *World, need: i64, n: i64): i64 {
-    if (w == null || n < 0) {
+/** `World.query_nth` nth matching entity in archetype order. @param need @param n @return id or -1. */
+fn *World.query_nth(need: i64, n: i64): i64 {
+    if (n < 0) {
         return 0 - 1
     }
     var left = n
     var ai: i64 = 0
-    while (ai < w.arch_n) {
-        if (world_arch_matches(w, ai, need) != 0) {
-            val count = world_peek64(w.a_count, ai)
+    while (ai < self.arch_n) {
+        if (self.arch_matches(ai, need) != 0) {
+            val count = world_peek64(self.a_count, ai)
             if (left < count) {
-                return world_peek64(w.a_ents, ai * w.cap + left)
+                return world_peek64(self.a_ents, ai * self.cap + left)
             }
             left = left - count
         }
@@ -142,52 +137,59 @@ fn world_query_nth(w: *World, need: i64, n: i64): i64 {
     return 0 - 1
 }
 
-fn world_set_velocity2(w: *World, id: i64, vx: f64, vy: f64) {
-    if (world_alive(w, id) == 0) {
+/** `World.set_velocity2` @param id @param vx @param vy. */
+fn *World.set_velocity2(id: i64, vx: f64, vy: f64) {
+    if (self.alive_of(id) == 0) {
         return
     }
-    world_pokef(w.vel_x, id, vx)
-    world_pokef(w.vel_y, id, vy)
+    world_pokef(self.vel_x, id, vx)
+    world_pokef(self.vel_y, id, vy)
 }
 
-fn world_get_velocity2_x(w: *World, id: i64): f64 {
-    if (world_alive(w, id) == 0) {
+/** `World.get_velocity2_x` @param id @return vx or 0. */
+fn *World.get_velocity2_x(id: i64): f64 {
+    if (self.alive_of(id) == 0) {
         return 0.0
     }
-    return world_peekf(w.vel_x, id)
+    return world_peekf(self.vel_x, id)
 }
 
-fn world_get_velocity2_y(w: *World, id: i64): f64 {
-    if (world_alive(w, id) == 0) {
+/** `World.get_velocity2_y` @param id @return vy or 0. */
+fn *World.get_velocity2_y(id: i64): f64 {
+    if (self.alive_of(id) == 0) {
         return 0.0
     }
-    return world_peekf(w.vel_y, id)
+    return world_peekf(self.vel_y, id)
 }
 
-fn world_set_health(w: *World, id: i64, hp: i64) {
-    if (world_alive(w, id) == 0) {
+/** `World.set_health` @param id @param hp. */
+fn *World.set_health(id: i64, hp: i64) {
+    if (self.alive_of(id) == 0) {
         return
     }
-    world_poke64(w.health, id, hp)
+    world_poke64(self.health, id, hp)
 }
 
-fn world_get_health(w: *World, id: i64): i64 {
-    if (world_alive(w, id) == 0) {
+/** `World.get_health` @param id @return hp or 0. */
+fn *World.get_health(id: i64): i64 {
+    if (self.alive_of(id) == 0) {
         return 0
     }
-    return world_peek64(w.health, id)
+    return world_peek64(self.health, id)
 }
 
-fn world_set_tag(w: *World, id: i64, tag: i64) {
-    if (world_alive(w, id) == 0) {
+/** `World.set_tag` @param id @param tag. */
+fn *World.set_tag(id: i64, tag: i64) {
+    if (self.alive_of(id) == 0) {
         return
     }
-    world_poke64(w.tag, id, tag)
+    world_poke64(self.tag, id, tag)
 }
 
-fn world_get_tag(w: *World, id: i64): i64 {
-    if (world_alive(w, id) == 0) {
+/** `World.get_tag` @param id @return tag or 0. */
+fn *World.get_tag(id: i64): i64 {
+    if (self.alive_of(id) == 0) {
         return 0
     }
-    return world_peek64(w.tag, id)
+    return world_peek64(self.tag, id)
 }

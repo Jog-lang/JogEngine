@@ -72,10 +72,10 @@ fn hybrid_clear_quit() {
 
 // Enable EVENTS / PHYSICS / LEVEL / GRAPHICS hook bits (ud null — siblings use globals).
 fn hybrid_bind_hooks(s: *Scene) {
-    scene_set_hook(s, SCENE_HOOK_EVENTS, null)
-    scene_set_hook(s, SCENE_HOOK_PHYSICS, null)
-    scene_set_hook(s, SCENE_HOOK_LEVEL, null)
-    scene_set_hook(s, SCENE_HOOK_GRAPHICS, null)
+    s.set_hook(SCENE_HOOK_EVENTS, null)
+    s.set_hook(SCENE_HOOK_PHYSICS, null)
+    s.set_hook(SCENE_HOOK_LEVEL, null)
+    s.set_hook(SCENE_HOOK_GRAPHICS, null)
 }
 
 // Bevy Plugin analogue: register POLL / SIM / PRESENT kinds into PhaseQueue once.
@@ -135,7 +135,7 @@ fn hybrid_default_bus(): HybridBusRunner {
 fn hybrid_poll(s: *Scene, bus_runner: BusRunner) {
     Input.clear_edges()
     if (s != null) {
-        scene_events_begin(s)
+        s.events_begin()
     }
     bus_dispatch(BUS_PHASE_INPUT, bus_runner)
 }
@@ -148,12 +148,12 @@ fn hybrid_sim(s: *Scene, world: *World, player: i64, dt: f64, bus_runner: BusRun
     if (s == null) {
         return
     }
-    scene_events_sim(s)
+    s.events_sim()
     hybrid_sim_ticks = hybrid_sim_ticks + 1
     bus_push_tick(hybrid_sim_ticks)
     bus_dispatch(BUS_PHASE_SIM, bus_runner)
-    scene_physics_step(s, dt)
-    if (scene_has_hook(s, SCENE_HOOK_PHYSICS) != 0) {
+    s.physics_step(dt)
+    if (s.has_hook(SCENE_HOOK_PHYSICS) != 0) {
         phys_step(s, dt)
     }
     if (MapUi.visible() == 0) {
@@ -162,7 +162,7 @@ fn hybrid_sim(s: *Scene, world: *World, player: i64, dt: f64, bus_runner: BusRun
             Nav.sync_world(world, player)
         }
     }
-    scene_level_rebuild(s)
+    s.level_rebuild()
     level_rebuild(s, level_runner, null)
 }
 
@@ -174,12 +174,12 @@ fn hybrid_present(s: *Scene, dt: f64, bus_runner: BusRunner) {
     hybrid_present_ticks = hybrid_present_ticks + 1
     bus_push_custom(BUS_PHASE_RENDER, 1, hybrid_present_ticks, 0)
     bus_dispatch(BUS_PHASE_RENDER, bus_runner)
-    scene_graphics_present(s, dt)
-    if (scene_has_hook(s, SCENE_HOOK_GRAPHICS) != 0) {
+    s.graphics_present(dt)
+    if (s.has_hook(SCENE_HOOK_GRAPHICS) != 0) {
         Gfx.present(s, dt)
         MapUi.draw(s, Gfx.fb_ptr(), Gfx.fb_width(), Gfx.fb_height(), Nav.pos_x(), Nav.pos_y())
     }
-    scene_events_end(s)
+    s.events_end()
 }
 
 // Stock SystemRunner — uses hybrid_bind host + HybridBusRunner + PhysLevelRunner.

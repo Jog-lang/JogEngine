@@ -333,7 +333,7 @@ fn Nav.sync_world(w: *World, id: i64) {
     if (w == null) {
         return
     }
-    world_set_transform3(w, id, Nav.x, 0.0, Nav.y, 0.0, Nav.pitch)
+    w.set_transform3(id, Nav.x, 0.0, Nav.y, 0.0, Nav.pitch)
 }
 
 /** struct `DefaultNav`. */

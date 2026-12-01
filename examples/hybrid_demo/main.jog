@@ -125,7 +125,7 @@ fn smoke_fs_roots(): i64 {
 // Prove L1: build JPF1 prefab → user-root round-trip → instantiate N + World ents;
 // destroy + re-instantiate keeps the same entity ids (first-free slots).
 fn smoke_prefab(s: *Scene, w: *World): i64 {
-    if (scene_ok(s) == 0 || w == null) {
+    if (s.ok() == 0 || w == null) {
         return 0
     }
     var blob: [256]u8
@@ -150,28 +150,28 @@ fn smoke_prefab(s: *Scene, w: *World): i64 {
     if (prefab_valid(loaded[..].ptr, ln) == 0) {
         return 0
     }
-    val cubes_before = scene_cube_count(s)
-    val live_before = world_live_count(w)
+    val cubes_before = s.cube_count()
+    val live_before = w.live_count()
     // Scene-only spawn at origin offset.
     val added = PrefabInst.instantiate(s, loaded[..].ptr, ln, 2.0, 0.0, 6.0)
     if (added != HYBRID_PREFAB_PROPS) {
         return 0
     }
-    if (scene_cube_count(s) != cubes_before + HYBRID_PREFAB_PROPS) {
+    if (s.cube_count() != cubes_before + HYBRID_PREFAB_PROPS) {
         return 0
     }
     if (PrefabInst.last_cube0() != cubes_before || PrefabInst.last_cubes() != HYBRID_PREFAB_PROPS) {
         return 0
     }
-    val cx0 = scene_cube_x(s, cubes_before)
-    val cz0 = scene_cube_z(s, cubes_before)
+    val cx0 = s.cube_x_of(cubes_before)
+    val cz0 = s.cube_z_of(cubes_before)
     if (cx0 < 1.999 || cx0 > 2.001) {
         return 0
     }
     if (cz0 < 5.999 || cz0 > 6.001) {
         return 0
     }
-    val cx1 = scene_cube_x(s, cubes_before + 1)
+    val cx1 = s.cube_x_of(cubes_before + 1)
     if (cx1 < 2.999 || cx1 > 3.001) {
         return 0
     }
@@ -188,20 +188,20 @@ fn smoke_prefab(s: *Scene, w: *World): i64 {
     if (id0 < 0 || id1 < 0 || id0 == id1) {
         return 0
     }
-    if (world_alive(w, id0) == 0 || world_alive(w, id1) == 0) {
+    if (w.alive_of(id0) == 0 || w.alive_of(id1) == 0) {
         return 0
     }
-    val wx = world_get_transform3_x(w, id0)
+    val wx = w.get_transform3_x(id0)
     if (wx < 3.999 || wx > 4.001) {
         return 0
     }
-    val gen0 = world_generation(w, id0)
-    val gen1 = world_generation(w, id1)
+    val gen0 = w.generation_of(id0)
+    val gen1 = w.generation_of(id1)
     PrefabInst.destroy_last_entities(w)
-    if (world_alive(w, id0) != 0 || world_alive(w, id1) != 0) {
+    if (w.alive_of(id0) != 0 || w.alive_of(id1) != 0) {
         return 0
     }
-    if (world_live_count(w) != live_before) {
+    if (w.live_count() != live_before) {
         return 0
     }
     val ent0b = PrefabInst.instantiate_world(s, w, loaded[..].ptr, ln, 4.0, 0.0, 6.0)
@@ -212,17 +212,17 @@ fn smoke_prefab(s: *Scene, w: *World): i64 {
         return 0
     }
     // Generation bumped on destroy; alive again after re-create.
-    if (world_generation(w, id0) <= gen0) {
+    if (w.generation_of(id0) <= gen0) {
         return 0
     }
-    if (world_generation(w, id1) <= gen1) {
+    if (w.generation_of(id1) <= gen1) {
         return 0
     }
-    if (world_alive(w, id0) == 0 || world_alive(w, id1) == 0) {
+    if (w.alive_of(id0) == 0 || w.alive_of(id1) == 0) {
         return 0
     }
     // Baseline cubes + one scene-only instance + two world instances.
-    if (scene_cube_count(s) != cubes_before + HYBRID_PREFAB_PROPS * 3) {
+    if (s.cube_count() != cubes_before + HYBRID_PREFAB_PROPS * 3) {
         return 0
     }
     return 1
@@ -233,81 +233,81 @@ fn smoke_archetypes(w: *World): i64 {
     if (w == null) {
         return 0
     }
-    val live0 = world_live_count(w)
-    val arch0 = world_arch_n(w)
+    val live0 = w.live_count()
+    val arch0 = w.arch_n_get()
     val mask_mover = COMP_TRANSFORM2 + COMP_VELOCITY2
     val mask_pawn = COMP_TRANSFORM3 + COMP_HEALTH
     val mask_hybrid = COMP_TRANSFORM2 + COMP_TRANSFORM3 + COMP_TAG
 
-    val a = world_spawn(w, mask_mover)
-    val b = world_spawn(w, mask_pawn)
-    val c = world_spawn(w, mask_hybrid)
+    val a = w.spawn(mask_mover)
+    val b = w.spawn(mask_pawn)
+    val c = w.spawn(mask_hybrid)
     if (a < 0 || b < 0 || c < 0) {
         return 0
     }
     if (a == b || b == c || a == c) {
         return 0
     }
-    if (world_mask(w, a) != mask_mover || world_mask(w, b) != mask_pawn) {
+    if (w.mask_of(a) != mask_mover || w.mask_of(b) != mask_pawn) {
         return 0
     }
-    if (world_mask(w, c) != mask_hybrid) {
+    if (w.mask_of(c) != mask_hybrid) {
         return 0
     }
     // Three new exact-mask tables (create-only entities stay off the directory).
-    if (world_arch_n(w) != arch0 + 3) {
+    if (w.arch_n_get() != arch0 + 3) {
         return 0
     }
-    world_set_transform2(w, a, 1.0, 2.0, 0.0)
-    world_set_velocity2(w, a, 0.5, 0.0 - 0.25)
-    world_set_transform3(w, b, 3.0, 4.0, 5.0, 0.1, 0.0)
-    world_set_health(w, b, 100)
-    world_set_transform2(w, c, 7.0, 8.0, 0.0)
-    world_set_transform3(w, c, 9.0, 10.0, 11.0, 0.0, 0.2)
-    world_set_tag(w, c, 42)
+    w.set_transform2(a, 1.0, 2.0, 0.0)
+    w.set_velocity2(a, 0.5, 0.0 - 0.25)
+    w.set_transform3(b, 3.0, 4.0, 5.0, 0.1, 0.0)
+    w.set_health(b, 100)
+    w.set_transform2(c, 7.0, 8.0, 0.0)
+    w.set_transform3(c, 9.0, 10.0, 11.0, 0.0, 0.2)
+    w.set_tag(c, 42)
 
-    if (world_get_velocity2_x(w, a) != 0.5) {
+    if (w.get_velocity2_x(a) != 0.5) {
         return 0
     }
-    if (world_get_health(w, b) != 100) {
+    if (w.get_health(b) != 100) {
         return 0
     }
-    if (world_get_tag(w, c) != 42) {
+    if (w.get_tag(c) != 42) {
         return 0
     }
 
     // Query TRANSFORM2 → mover + hybrid (not pawn).
-    if (world_query_count(w, COMP_TRANSFORM2) != 2) {
+    if (w.query_count(COMP_TRANSFORM2) != 2) {
         return 0
     }
     // Query TRANSFORM3 → pawn + hybrid.
-    if (world_query_count(w, COMP_TRANSFORM3) != 2) {
+    if (w.query_count(COMP_TRANSFORM3) != 2) {
         return 0
     }
     // Query TRANSFORM2|VELOCITY2 → mover only.
-    if (world_query_count(w, mask_mover) != 1) {
+    if (w.query_count(mask_mover) != 1) {
         return 0
     }
-    if (world_query_nth(w, mask_mover, 0) != a) {
+    if (w.query_nth(mask_mover, 0) != a) {
         return 0
     }
     // Query TRANSFORM2|TRANSFORM3 → hybrid only.
-    if (world_query_count(w, COMP_TRANSFORM2 + COMP_TRANSFORM3) != 1) {
+    if (w.query_count(COMP_TRANSFORM2 + COMP_TRANSFORM3) != 1) {
         return 0
     }
-    if (world_query_nth(w, COMP_TRANSFORM2 + COMP_TRANSFORM3, 0) != c) {
+    if (w.query_nth(COMP_TRANSFORM2 + COMP_TRANSFORM3, 0) != c) {
         return 0
     }
 
     // Iterate matching archetypes: every TRANSFORM2 entity has t2 storage.
     var seen_t2: i64 = 0
     var ai: i64 = 0
-    while (ai < world_arch_n(w)) {
-        if (world_arch_matches(w, ai, COMP_TRANSFORM2) != 0) {
+    while (ai < w.arch_n_get()) {
+        if (w.arch_matches(ai, COMP_TRANSFORM2) != 0) {
             var row: i64 = 0
-            val n = world_arch_len(w, ai)
+            val n = w.arch_len(ai)
             while (row < n) {
-                val id = world_arch_entity(w, ai, row)
+                val id = w.arch_entity(ai, row)
                 if (id == a || id == c) {
                     seen_t2 = seen_t2 + 1
                 }
@@ -321,30 +321,30 @@ fn smoke_archetypes(w: *World): i64 {
     }
 
     // Despawn one archetype member; query shrinks; create-compat path still works.
-    world_despawn(w, a)
-    if (world_alive(w, a) != 0) {
+    w.despawn(a)
+    if (w.alive_of(a) != 0) {
         return 0
     }
-    if (world_query_count(w, COMP_TRANSFORM2) != 1) {
+    if (w.query_count(COMP_TRANSFORM2) != 1) {
         return 0
     }
-    if (world_query_nth(w, COMP_TRANSFORM2, 0) != c) {
+    if (w.query_nth(COMP_TRANSFORM2, 0) != c) {
         return 0
     }
-    val plain = world_create(w)
-    if (plain < 0 || world_mask(w, plain) != 0) {
+    val plain = w.create()
+    if (plain < 0 || w.mask_of(plain) != 0) {
         return 0
     }
-    world_set_transform2(w, plain, 0.0, 0.0, 0.0)
+    w.set_transform2(plain, 0.0, 0.0, 0.0)
     // Mask-less create does not enter archetype tables / queries.
-    if (world_query_count(w, COMP_TRANSFORM2) != 1) {
+    if (w.query_count(COMP_TRANSFORM2) != 1) {
         return 0
     }
 
-    world_despawn(w, b)
-    world_despawn(w, c)
-    world_despawn(w, plain)
-    if (world_live_count(w) != live0) {
+    w.despawn(b)
+    w.despawn(c)
+    w.despawn(plain)
+    if (w.live_count() != live0) {
         return 0
     }
     return 1
@@ -352,11 +352,11 @@ fn smoke_archetypes(w: *World): i64 {
 
 // Prove M3/S3: JLV1 save under user root → scene reset → load + phys rebuild.
 fn smoke_level_blob(s: *Scene): i64 {
-    if (scene_ok(s) == 0) {
+    if (s.ok() == 0) {
         return 0
     }
     val walls_before = level_wall_count(s)
-    val cubes_before = scene_cube_count(s)
+    val cubes_before = s.cube_count()
     if (walls_before < 1 || cubes_before < 1) {
         return 0
     }
@@ -370,7 +370,7 @@ fn smoke_level_blob(s: *Scene): i64 {
     }
     // S3 reset: wipe tiles/cubes; dirty for rebuild.
     level_reset_scene(s)
-    if (scene_cube_count(s) != 0) {
+    if (s.cube_count() != 0) {
         return 0
     }
     if (level_get(s, 4, 4) == LEVEL_TILE_WALL) {
@@ -387,7 +387,7 @@ fn smoke_level_blob(s: *Scene): i64 {
     if (level_wall_count(s) != walls_before) {
         return 0
     }
-    if (scene_cube_count(s) != cubes_before) {
+    if (s.cube_count() != cubes_before) {
         return 0
     }
     if (level_get(s, 4, 4) != LEVEL_TILE_WALL) {
@@ -399,7 +399,7 @@ fn smoke_level_blob(s: *Scene): i64 {
     if (level_get(s, 2, 2) != LEVEL_TILE_FLOOR) {
         return 0
     }
-    if (scene_blob_has_spawn() == 0) {
+    if (SceneBlob.has_spawn_get() == 0) {
         return 0
     }
     // Milli round-trip: spawn within 0.002 of saved nav pose.
@@ -421,7 +421,7 @@ fn smoke_level_blob(s: *Scene): i64 {
     Nav.set_pose(SceneBlob.spawn_x_get(), SceneBlob.spawn_y_get(), SceneBlob.spawn_dx_get(), SceneBlob.spawn_dy_get())
     // Memory blob path: save → reset → apply_blob.
     var mem: [4096]u8
-    val bn = scene_save_blob(s, mem[..].ptr, 4096)
+    val bn = s.save_blob(mem[..].ptr, 4096)
     if (bn < 1) {
         return 0
     }
@@ -429,7 +429,7 @@ fn smoke_level_blob(s: *Scene): i64 {
     if (level_apply_blob(s, mem[..].ptr, bn) == 0) {
         return 0
     }
-    if (level_wall_count(s) != walls_before || scene_cube_count(s) != cubes_before) {
+    if (level_wall_count(s) != walls_before || s.cube_count() != cubes_before) {
         return 0
     }
     return 1
@@ -1227,17 +1227,17 @@ fn main() {
     }
 
     var world = empty_world()
-    if (world_init(&world, 64) == 0) {
+    if (world.init(64) == 0) {
         panic("hybrid_demo world_init failed\n")
     }
 
     var scene = scene_empty()
-    if (scene_init(&scene, 16, 16, 32) == 0) {
+    if (scene.init(16, 16, 32) == 0) {
         panic("hybrid_demo scene_init failed\n")
     }
     g_scene = &scene
     g_world = &world
-    scene_bind_world(&scene, &world)
+    scene.bind_world(&world)
     if (phys_init(PHYS_DEFAULT_TILE, 16, 16) == 0) {
         panic("hybrid_demo phys_init failed\n")
     }
@@ -1278,7 +1278,7 @@ fn main() {
         panic("hybrid_demo phys_rebuild failed\n")
     }
 
-    val player = world_create(&world)
+    val player = world.create()
     if (player < 0) {
         panic("hybrid_demo world_create failed\n")
     }
@@ -1299,10 +1299,10 @@ fn main() {
     // S5: Bevy Plugin-style hybrid register (hooks + PhaseQueue POLL/SIM/PRESENT).
     hybrid_bind(&scene, &world, player)
     hybrid_bind_hooks(&scene)
-    if (scene_has_hook(&scene, SCENE_HOOK_EVENTS) == 0) {
+    if (scene.has_hook(SCENE_HOOK_EVENTS) == 0) {
         panic("hybrid_demo events hook missing\n")
     }
-    if (scene_has_hook(&scene, SCENE_HOOK_GRAPHICS) == 0) {
+    if (scene.has_hook(SCENE_HOOK_GRAPHICS) == 0) {
         panic("hybrid_demo graphics hook missing\n")
     }
     if (hybrid_register() == 0) {
@@ -1479,7 +1479,7 @@ fn main() {
         if (sim_hits < SMOKE_FRAMES) {
             panic("hybrid_demo sim hits mismatch\n")
         }
-        if (scene_ok(&scene) == 0) {
+        if (scene.ok() == 0) {
             panic("hybrid_demo scene not ok\n")
         }
         if (level_get(&scene, 0, 0) != LEVEL_TILE_WALL) {
@@ -1513,19 +1513,19 @@ fn main() {
             panic("hybrid_demo phys not ready\n")
         }
         // Seed 3 + L1 prefab smoke (1 scene-only + 2 world instantiations of 2 props).
-        if (scene_cube_count(&scene) != 3 + HYBRID_PREFAB_PROPS * 3) {
+        if (scene.cube_count() != 3 + HYBRID_PREFAB_PROPS * 3) {
             panic("hybrid_demo cube count mismatch\n")
         }
-        if (scene_world(&scene) == null) {
+        if (scene.world_get() == null) {
             panic("hybrid_demo world unbound\n")
         }
-        if (world_alive(&world, player) == 0) {
+        if (world.alive_of(player) == 0) {
             panic("hybrid_demo player missing\n")
         }
-        if (scene_has_hook(&scene, SCENE_HOOK_PHYSICS) == 0) {
+        if (scene.has_hook(SCENE_HOOK_PHYSICS) == 0) {
             panic("hybrid_demo physics hook missing\n")
         }
-        if (scene_has_hook(&scene, SCENE_HOOK_LEVEL) == 0) {
+        if (scene.has_hook(SCENE_HOOK_LEVEL) == 0) {
             panic("hybrid_demo level hook missing\n")
         }
         if (bus_input_seen < 1) {

@@ -129,7 +129,7 @@ fn phys_world_to_tile(v: f64): i64 {
 }
 
 fn phys_aabb_blocked(s: *Scene, x: f64, y: f64, w: f64, h: f64): i64 {
-    if (s == null || scene_ok(s) == 0) {
+    if (s == null || s.ok() == 0) {
         return 1
     }
     if (w <= 0.0 || h <= 0.0) {
@@ -196,24 +196,24 @@ fn phys_try_move_circle(s: *Scene, x: f64, y: f64, r: f64, dx: f64, dy: f64): i6
 
 // Bake solid tiles into engine.collision AABB grid (MSG_CONTACT broadphase).
 fn phys_rebuild(s: *Scene): i64 {
-    if (s == null || scene_ok(s) == 0) {
+    if (s == null || s.ok() == 0) {
         return 0
     }
     if (phys_ready == 0) {
-        if (phys_init(phys_tile, scene_map_w(s), scene_map_h(s)) == 0) {
+        if (phys_init(phys_tile, s.map_w_get(), s.map_h_get()) == 0) {
             return 0
         }
     }
     // Remap if scene dims changed since init.
-    if (scene_map_w(s) != phys_map_w || scene_map_h(s) != phys_map_h) {
-        if (phys_init(phys_tile, scene_map_w(s), scene_map_h(s)) == 0) {
+    if (s.map_w_get() != phys_map_w || s.map_h_get() != phys_map_h) {
+        if (phys_init(phys_tile, s.map_w_get(), s.map_h_get()) == 0) {
             return 0
         }
     }
     coll_grid_clear()
     phys_wall_bodies = 0
-    val w = scene_map_w(s)
-    val h = scene_map_h(s)
+    val w = s.map_w_get()
+    val h = s.map_h_get()
     var ty: i64 = 0
     while (ty < h) {
         var tx: i64 = 0
@@ -239,7 +239,7 @@ fn phys_step(s: *Scene, dt: f64) {
     if (s == null) {
         return
     }
-    if (scene_has_hook(s, SCENE_HOOK_PHYSICS) == 0) {
+    if (s.has_hook(SCENE_HOOK_PHYSICS) == 0) {
         return
     }
     if (phys_ready == 0) {

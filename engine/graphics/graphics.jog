@@ -323,7 +323,7 @@ fn Gfx.cam_pitch(): f64 {
 // Column DDA against level_solid using bound r3d camera (pitch shifts horizon).
 /** `Gfx.dda_walls` @param s. */
 fn Gfx.dda_walls(s: *Scene) {
-    if (s == null || scene_ok(s) == 0 || Gfx.fb == null) {
+    if (s == null || s.ok() == 0 || Gfx.fb == null) {
         return
     }
     Gfx.dda_walls_cam(s, r3d_cam_x(), r3d_cam_y())
@@ -444,11 +444,11 @@ fn Gfx.draw_scene_cubes(s: *Scene) {
     if (s == null) {
         return
     }
-    val n = scene_cube_count(s)
+    val n = s.cube_count()
     var i: i64 = 0
     while (i < n) {
-        val cx = scene_cube_x(s, i)
-        val cz = scene_cube_z(s, i)
+        val cx = s.cube_x_of(i)
+        val cz = s.cube_z_of(i)
         r3d_softmesh_draw_at(Gfx.fb, Gfx.fb_w, Gfx.fb_h, cx, cz, Gfx.cube_half, 0.35)
         i = i + 1
     }
@@ -457,11 +457,11 @@ fn Gfx.draw_scene_cubes(s: *Scene) {
 
 /** `Gfx.draw_tiles_2d` @param s. */
 fn Gfx.draw_tiles_2d(s: *Scene) {
-    if (s == null || scene_ok(s) == 0 || Gfx.fb == null) {
+    if (s == null || s.ok() == 0 || Gfx.fb == null) {
         return
     }
-    val mw = scene_map_w(s)
-    val mh = scene_map_h(s)
+    val mw = s.map_w_get()
+    val mh = s.map_h_get()
     if (mw < 1 || mh < 1) {
         return
     }
@@ -593,7 +593,7 @@ fn Gfx.present(s: *Scene, dt: f64) {
     if (Gfx.ready == 0 || s == null) {
         return
     }
-    if (scene_has_hook(s, SCENE_HOOK_GRAPHICS) == 0) {
+    if (s.has_hook(SCENE_HOOK_GRAPHICS) == 0) {
         return
     }
     Gfx.dispatch_present(s, dt)
