@@ -1,8 +1,10 @@
 // Avatar / camera navigation (JOG-256).
 // Package: engine.nav — WASD pose on the floor plane + r3d camera bind.
 //
-// Bus KEY (via nav_on_key / sticky bits) → nav_step → phys_try_move_circle.
-// Floor plane (x,y) matches physics and r3d; Transform3 stores (x, height=0, y_floor).
+// Offline M5: move intent from engine.input actions (MOVE_*/STRAFE_*), not raw
+// scancodes. Demo binds keys via input_bind; nav_step reads input_down while
+// INPUT_MODE_PLAY. phys_try_move_circle resolves. Floor plane (x,y) matches
+// physics and r3d; Transform3 stores (x, height=0, y_floor).
 // View basis: dir + plane (FOV half-width NAV_DEFAULT_PLANE); yaw via nav_rotate_yaw
 // (sign chosen by engine.look); pitch stored here, applied in r3d_bind_camera.
 // Demos skip nav_step while mapui is open. Replaceable: NavController.
@@ -13,13 +15,14 @@ import jog_engine.engine.scene
 import jog_engine.engine.world
 import jog_engine.engine.physics
 import jog_engine.engine.render3d
+import jog_engine.engine.input
 
 val NAV_DEFAULT_SPEED: f64 = 3.0
 val NAV_DEFAULT_RADIUS: f64 = 0.25
 val NAV_DEFAULT_PLANE: f64 = 0.66
 val NAV_EYE_Z: f64 = 0.5
 
-// Package singleton floor pose + sticky WASD (JOG-266).
+// Package singleton floor pose (JOG-266). Move bits come from engine.input.
 object Nav {
     x: f64
     y: f64
@@ -33,14 +36,6 @@ object Nav {
     plane_scale: f64
     eye_z: f64
     ready: i64
-    key_w: i64
-    key_a: i64
-    key_s: i64
-    key_d: i64
-    sc_w: i64
-    sc_a: i64
-    sc_s: i64
-    sc_d: i64
     step_count: i64
     move_frames: i64
     wall_hits: i64
@@ -53,7 +48,7 @@ interface struct NavController {
     fn step(s: *Scene, dt: f64)
 }
 
-// Spawn pose + facing; builds perpendicular plane; clears sticky keys/stats.
+// Spawn pose + facing; builds perpendicular plane; clears stats.
 fn nav_init(x: f64, y: f64, dir_x: f64, dir_y: f64): i64 {
     Nav.x = x
     Nav.y = y
@@ -67,10 +62,6 @@ fn nav_init(x: f64, y: f64, dir_x: f64, dir_y: f64): i64 {
     Nav.pitch = 0.0
     Nav.speed = NAV_DEFAULT_SPEED
     Nav.radius = NAV_DEFAULT_RADIUS
-    Nav.key_w = 0
-    Nav.key_a = 0
-    Nav.key_s = 0
-    Nav.key_d = 0
     Nav.step_count = 0
     Nav.move_frames = 0
     Nav.wall_hits = 0
@@ -83,12 +74,12 @@ fn nav_ok(): i64 {
     return Nav.ready
 }
 
-// Map SDL scancodes to sticky WASD bits (hybrid_demo: W/A/S/D).
+// Convenience: bind WASD scancodes to stock move actions (demo may call input_bind).
 fn nav_bind_keys(sc_w: i64, sc_a: i64, sc_s: i64, sc_d: i64) {
-    Nav.sc_w = sc_w
-    Nav.sc_a = sc_a
-    Nav.sc_s = sc_s
-    Nav.sc_d = sc_d
+    input_bind(ACTION_MOVE_FORWARD, sc_w)
+    input_bind(ACTION_STRAFE_LEFT, sc_a)
+    input_bind(ACTION_MOVE_BACK, sc_s)
+    input_bind(ACTION_STRAFE_RIGHT, sc_d)
 }
 
 fn nav_set_speed(v: f64) {
@@ -214,60 +205,73 @@ fn nav_reset_stats() {
     Nav.keys_seen = 0
 }
 
-// Bus KEY handler — sticky WASD from scancode/down pairs.
+// Feed KEY into action map (NavController seam / demos that wire nav only).
 fn nav_on_key(scancode: i64, down: i64) {
-    var bit = 0
-    if (down != 0) {
-        bit = 1
-    }
-    if (scancode == Nav.sc_w) {
-        Nav.key_w = bit
+    input_on_key(scancode, down)
+    if (input_just_pressed(ACTION_MOVE_FORWARD) != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
-    if (scancode == Nav.sc_a) {
-        Nav.key_a = bit
+    if (input_just_pressed(ACTION_MOVE_BACK) != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
-    if (scancode == Nav.sc_s) {
-        Nav.key_s = bit
+    if (input_just_pressed(ACTION_STRAFE_LEFT) != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
-    if (scancode == Nav.sc_d) {
-        Nav.key_d = bit
+    if (input_just_pressed(ACTION_STRAFE_RIGHT) != 0) {
+        Nav.keys_seen = Nav.keys_seen + 1
+    }
+}
+
+// Count move-action press edges after the demo already called input_on_key.
+fn nav_poll_actions() {
+    if (input_just_pressed(ACTION_MOVE_FORWARD) != 0) {
+        Nav.keys_seen = Nav.keys_seen + 1
+    }
+    if (input_just_pressed(ACTION_MOVE_BACK) != 0) {
+        Nav.keys_seen = Nav.keys_seen + 1
+    }
+    if (input_just_pressed(ACTION_STRAFE_LEFT) != 0) {
+        Nav.keys_seen = Nav.keys_seen + 1
+    }
+    if (input_just_pressed(ACTION_STRAFE_RIGHT) != 0) {
         Nav.keys_seen = Nav.keys_seen + 1
     }
 }
 
 fn nav_force_key_w(down: i64) {
+    input_force(ACTION_MOVE_FORWARD, down)
     if (down != 0) {
-        Nav.key_w = 1
-    } else {
-        Nav.key_w = 0
+        Nav.keys_seen = Nav.keys_seen + 1
     }
 }
 
-// Apply held WASD through phys_try_move_circle. Always rebinds camera after.
+// Apply held move actions through phys_try_move_circle. Always rebinds camera after.
 fn nav_step(s: *Scene, dt: f64) {
     if (Nav.ready == 0 || s == null) {
         return
     }
     Nav.step_count = Nav.step_count + 1
+    // Play mode only — map mode owns cursor / overlay.
+    if (input_mode() != INPUT_MODE_PLAY) {
+        nav_bind_camera()
+        return
+    }
     var mx = 0.0
     var my = 0.0
     val step = Nav.speed * dt
-    if (Nav.key_w != 0) {
+    if (input_down(ACTION_MOVE_FORWARD) != 0) {
         mx = mx + Nav.dir_x * step
         my = my + Nav.dir_y * step
     }
-    if (Nav.key_s != 0) {
+    if (input_down(ACTION_MOVE_BACK) != 0) {
         mx = mx - Nav.dir_x * step
         my = my - Nav.dir_y * step
     }
-    if (Nav.key_a != 0) {
+    if (input_down(ACTION_STRAFE_LEFT) != 0) {
         mx = mx - Nav.plane_x * step
         my = my - Nav.plane_y * step
     }
-    if (Nav.key_d != 0) {
+    if (input_down(ACTION_STRAFE_RIGHT) != 0) {
         mx = mx + Nav.plane_x * step
         my = my + Nav.plane_y * step
     }

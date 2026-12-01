@@ -1,8 +1,10 @@
 // 2D map overlay + mouse-lock + click edit (JOG-257/258).
 // Package: engine.mapui — top-down editor overlay on the shared PresentBackend fb.
 //
-// Toggle key (bound via mapui_bind_toggle_key) edge-triggers open/close. While open:
-//   wants_mouse_lock=0 (demo unlocks relative mouse); look ignored; nav_step skipped.
+// Offline M5: toggle via engine.input ACTION_TOGGLE_MAP edge (not raw scancode).
+// Demo binds the key with input_bind; mapui_poll_actions / mapui_on_key consume it.
+// Opening the map sets INPUT_MODE_MAP; closing restores INPUT_MODE_PLAY.
+// While open: wants_mouse_lock=0; look ignored (mode); nav_step skipped / play-gated.
 //   Left-click in fb space → wall↔floor via level_create/destroy_wall (dirties level).
 // Draw: mapui_draw after gfx_present into the same ARGB fb (corner panel, not full 2D view).
 // Distinct from gfx GFX_VIEW_2D (full-frame top-down). Replaceable: MapUiController.
@@ -11,6 +13,7 @@
 import std.bytes
 import jog_engine.engine.scene
 import jog_engine.engine.level
+import jog_engine.engine.input
 
 val MAPUI_WALL_ARGB: i64 = 4284901119
 val MAPUI_FLOOR_ARGB: i64 = 4281545523
@@ -27,8 +30,6 @@ val MAPUI_CLICK_DESTROY: i64 = 2
 object MapUi {
     ready: i64
     open: i64
-    sc_toggle: i64
-    key_was_down: i64
     toggle_count: i64
     open_count: i64
     close_count: i64
@@ -60,7 +61,6 @@ interface struct MapUiController {
 
 fn mapui_init(): i64 {
     MapUi.open = 0
-    MapUi.key_was_down = 0
     MapUi.toggle_count = 0
     MapUi.open_count = 0
     MapUi.close_count = 0
@@ -80,6 +80,9 @@ fn mapui_init(): i64 {
     MapUi.panel_argb = MAPUI_PANEL_ARGB
     MapUi.border_argb = MAPUI_BORDER_ARGB
     MapUi.ready = 1
+    if (input_ok() != 0) {
+        input_set_mode(INPUT_MODE_PLAY)
+    }
     return 1
 }
 
@@ -87,9 +90,9 @@ fn mapui_ok(): i64 {
     return MapUi.ready
 }
 
-// Bind the edge-triggered toggle scancode (hybrid_demo: Scancode.M).
+// Convenience: bind toggle scancode to ACTION_TOGGLE_MAP (demo may call input_bind).
 fn mapui_bind_toggle_key(sc: i64) {
-    MapUi.sc_toggle = sc
+    input_bind(ACTION_TOGGLE_MAP, sc)
 }
 
 // Panel origin + cell size in soft-fb pixels (hybrid: 8,8,5 on 160×100).
@@ -120,6 +123,9 @@ fn mapui_visible(): i64 {
 // 1 → relative mouse on (3D); 0 → unlocked cursor (map open).
 fn mapui_wants_mouse_lock(): i64 {
     if (MapUi.open != 0) {
+        return 0
+    }
+    if (input_ok() != 0 && input_mode() != INPUT_MODE_PLAY) {
         return 0
     }
     return 1
@@ -237,8 +243,14 @@ fn mapui_set_open(on: i64) {
     MapUi.toggle_count = MapUi.toggle_count + 1
     if (MapUi.open != 0) {
         MapUi.open_count = MapUi.open_count + 1
+        if (input_ok() != 0) {
+            input_set_mode(INPUT_MODE_MAP)
+        }
     } else {
         MapUi.close_count = MapUi.close_count + 1
+        if (input_ok() != 0) {
+            input_set_mode(INPUT_MODE_PLAY)
+        }
     }
 }
 
@@ -250,19 +262,20 @@ fn mapui_toggle() {
     }
 }
 
-// Edge-triggered toggle on bound key down (ignores key-up / repeats while held).
-fn mapui_on_key(scancode: i64, down: i64) {
-    if (scancode != MapUi.sc_toggle) {
+// Consume ACTION_TOGGLE_MAP pressed edge (after input_on_key in the same frame).
+fn mapui_poll_actions() {
+    if (MapUi.ready == 0) {
         return
     }
-    if (down != 0) {
-        if (MapUi.key_was_down == 0) {
-            mapui_toggle()
-        }
-        MapUi.key_was_down = 1
-    } else {
-        MapUi.key_was_down = 0
+    if (input_consume_pressed(ACTION_TOGGLE_MAP) != 0) {
+        mapui_toggle()
     }
+}
+
+// Edge-triggered toggle: feed scancode into action map, then poll TOGGLE_MAP.
+fn mapui_on_key(scancode: i64, down: i64) {
+    input_on_key(scancode, down)
+    mapui_poll_actions()
 }
 
 fn mapui_put_px(fb: *byte, fb_w: i64, fb_h: i64, x: i64, y: i64, argb: i64) {

@@ -1,10 +1,10 @@
 // Hybrid demo: scene + bus + level + physics + WASD + mouse look + PresentBackend + M map (JOG-252…261).
 // Proof shell for the hybrid 2D/3D stack (not Dust2). Wires replaceable seams with stock impls.
-// Offline M1–M6/S3: fs roots, SDL shell, assets/JPK, JLV1 level blob save/load + scene reset.
-// Demo still owns map/prop content (JOG-268) via seed.jog / content/ / content.jpk.
+// Offline M1–M6/S3 + M5: fs roots, SDL shell, assets/JPK, JLV1 blobs, action map binds.
+// Demo still owns map/prop content + key binds (JOG-268) via seed.jog / content/ / content.jpk.
 //
 // Frame (via engine.app PhaseQueue):
-//   POLL  — SdlPlatform → bus_push_*; bus_dispatch INPUT (KEY→nav/mapui, MOVE→look, MOUSE→click)
+//   POLL  — SdlPlatform → bus_push_*; INPUT (KEY→input+nav/mapui poll, MOVE→look, MOUSE→click)
 //   SIM   — tick bus; phys_step; nav_step (if map closed); level_rebuild → phys_rebuild
 //   PRESENT — gfx_present (CPU DDA/2D) then mapui_draw overlay; bus frame_end
 // After app_frame: sdl_shell_sync_mouse + sdl_shell_present (soft fb → streaming texture).
@@ -22,6 +22,7 @@ import jog_engine.engine.scene
 import jog_engine.engine.bus
 import jog_engine.engine.level
 import jog_engine.engine.physics
+import jog_engine.engine.input
 import jog_engine.engine.nav
 import jog_engine.engine.look
 import jog_engine.engine.graphics
@@ -286,7 +287,7 @@ fn smoke_assets_pack(): i64 {
     return 1
 }
 
-// BusRunner — KEY/MOUSE → nav + look + mapui click-edit; counts phase hits; honors QUIT.
+// BusRunner — KEY → action map; look/mapui/nav consume actions; counts phase hits; honors QUIT.
 struct DemoBusRunner {
     tag: i64
 }
@@ -295,14 +296,13 @@ fn *DemoBusRunner.on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, 
     if (phase == BUS_PHASE_INPUT) {
         bus_input_seen = bus_input_seen + 1
         if (ty == BUS_EV_KEY) {
-            nav_on_key(a, b)
-            mapui_on_key(a, b)
+            input_on_key(a, b)
+            nav_poll_actions()
+            mapui_poll_actions()
         }
         if (ty == BUS_EV_MOUSE_MOVE) {
-            // Relative look only while map closed (3D play / mouse lock).
-            if (mapui_wants_mouse_lock() != 0) {
-                look_on_mouse_move(a, b)
-            }
+            // look gates on INPUT_MODE_PLAY (set when map closes).
+            look_on_mouse_move(a, b)
         }
         if (ty == BUS_EV_MOUSE) {
             // Left button down on open map → create/destroy wall (dirties level).
@@ -339,6 +339,8 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
     var bus_runner = DemoBusRunner(tag: 0)
     if (kind == KIND_POLL) {
         poll_hits = poll_hits + 1
+        // Edges are per-POLL; clear before feeding this frame's KEY events.
+        input_clear_edges()
         if (g_scene != null) {
             scene_events_begin(g_scene)
         }
@@ -554,6 +556,9 @@ fn main() {
     if (gfx_init(FB_W, FB_H) == 0) {
         panic("hybrid_demo gfx_init failed\n")
     }
+    if (input_init() == 0) {
+        panic("hybrid_demo input_init failed\n")
+    }
     if (mapui_init() == 0) {
         panic("hybrid_demo mapui_init failed\n")
     }
@@ -565,7 +570,13 @@ fn main() {
     look_set_pitch_limits(-85.0, 85.0)
     look_set_invert_yaw(0)
     look_set_default_pitch(-18.0)
-    mapui_bind_toggle_key(Scancode.M as i64)
+    // M5: demo-owned action binds (defaults match prior W/A/S/D + M).
+    input_bind(ACTION_MOVE_FORWARD, Scancode.W as i64)
+    input_bind(ACTION_STRAFE_LEFT, Scancode.A as i64)
+    input_bind(ACTION_MOVE_BACK, Scancode.S as i64)
+    input_bind(ACTION_STRAFE_RIGHT, Scancode.D as i64)
+    input_bind(ACTION_TOGGLE_MAP, Scancode.M as i64)
+    input_set_mode(INPUT_MODE_PLAY)
     // 16×16 map @ 5px → 80×80 panel fits in 160×100 fb.
     mapui_set_layout(8, 8, 5)
     mapui_set_palette(MAPUI_WALL_ARGB, MAPUI_FLOOR_ARGB, MAPUI_EMPTY_ARGB, MAPUI_PLAYER_ARGB, MAPUI_PANEL_ARGB, MAPUI_BORDER_ARGB)
@@ -592,7 +603,6 @@ fn main() {
     nav_set_radius(0.25)
     nav_set_plane_scale(0.66)
     nav_set_eye_z(0.5)
-    nav_bind_keys(Scancode.W as i64, Scancode.A as i64, Scancode.S as i64, Scancode.D as i64)
     // Slight look-down so the horizon sits above mid-screen.
     look_apply_default_pitch()
     nav_bind_camera()
@@ -655,6 +665,7 @@ fn main() {
     look_reset_stats()
     gfx_reset_stats()
     mapui_reset_stats()
+    input_reset_stats()
     poll_hits = 0
     sim_hits = 0
     present_hits = 0
@@ -826,7 +837,19 @@ fn main() {
         if (bus_dispatch_count(BUS_PHASE_RENDER) < SMOKE_FRAMES) {
             panic("hybrid_demo bus_dispatch RENDER short\n")
         }
-        // WASD nav: held W via bus walked into the west wall.
+        // Action map: W bound to MOVE_FORWARD; held W via bus walked into the west wall.
+        if (input_ok() == 0) {
+            panic("hybrid_demo input not ready\n")
+        }
+        if (input_bound_scancode(ACTION_MOVE_FORWARD) != (Scancode.W as i64)) {
+            panic("hybrid_demo move bind missing\n")
+        }
+        if (input_bound_scancode(ACTION_TOGGLE_MAP) != (Scancode.M as i64)) {
+            panic("hybrid_demo map bind missing\n")
+        }
+        if (input_press_count(ACTION_MOVE_FORWARD) < 1) {
+            panic("hybrid_demo move action press missing\n")
+        }
         if (nav_keys() < 1) {
             panic("hybrid_demo nav keys missing\n")
         }
@@ -862,6 +885,8 @@ fn main() {
             panic("hybrid_demo look pitch not at min clamp\n")
         }
         // Prove replaceable LookController seam (extra yaw) + invert toggle.
+        // Map may still be open from smoke; force PLAY so look consumes mode correctly.
+        input_set_mode(INPUT_MODE_PLAY)
         val dir_x_before = nav_dir_x_get()
         val dir_y_before = nav_dir_y_get()
         look_ctrl.on_mouse_move(10, 0)
@@ -880,6 +905,9 @@ fn main() {
             panic("hybrid_demo yaw invert noop\n")
         }
         look_set_invert_yaw(0)
+        if (mapui_visible() != 0) {
+            input_set_mode(INPUT_MODE_MAP)
+        }
         // Prove replaceable nav / GraphicsBackend / PresentBackend seams.
         nav_ctrl.step(&scene, 0.0)
         gfx_backend.present(&scene, 0.0)
