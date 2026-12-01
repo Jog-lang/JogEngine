@@ -1,0 +1,345 @@
+// Content root + user data dirs (offline Must M1).
+// Package: engine.fs — Godot-style res:// vs user:// split without magic URLs.
+//
+// Content root: game data (maps, cooked assets). Relative loads resolve under
+// the root the demo/game set via fs_set_content_root.
+// User root: writable saves/settings. fs_ensure_user_root(app) picks
+// $XDG_DATA_HOME/<app> or $HOME/.local/share/<app> (mkdir -p) unless overridden.
+//
+// Paths are NUL-terminated *byte buffers (same shape as engine.assets tex_*).
+// Join/read helpers copy into caller out-bufs — no heap on the hot path.
+// Uses std.io + std.c + libc mkdir (not std.fs): tip jog cannot parse
+// `expect fn … with` in std/fs, and jogrt_mkdir is undeclared at link —
+// see JogDocs bootstrap/Friction.md.
+// Demos own content layout (JOG-268); this package only resolves and opens.
+
+import std.c
+import std.io
+import std.os
+
+// libc mkdir — jogrt_mkdir is declared in std.c.posix but not linked in tip jogrt
+// (Friction). mode 0755 = 493.
+extern {
+    fn mkdir(path: *const c.char, mode: c.unsigned_int): c.int
+}
+
+val FS_PATH_CAP: i64 = 4096
+val FS_MKDIR_MODE: c.unsigned_int = 493
+
+object Fs {
+    ready: i64
+    content: *byte
+    content_len: i64
+    user: *byte
+    user_len: i64
+    // Scratch for joins / default user-root assembly (not for callers).
+    scratch: *byte
+}
+
+fn fs_ok(): i64 {
+    return Fs.ready
+}
+
+fn fs_content_root(): *byte {
+    return Fs.content
+}
+
+fn fs_user_root(): *byte {
+    return Fs.user
+}
+
+fn fs_content_root_len(): i64 {
+    return Fs.content_len
+}
+
+fn fs_user_root_len(): i64 {
+    return Fs.user_len
+}
+
+fn fs_init(): i64 {
+    if (Fs.content == null) {
+        Fs.content = alloc(FS_PATH_CAP)
+        if (Fs.content == null) {
+            return 0
+        }
+    }
+    if (Fs.user == null) {
+        Fs.user = alloc(FS_PATH_CAP)
+        if (Fs.user == null) {
+            return 0
+        }
+    }
+    if (Fs.scratch == null) {
+        Fs.scratch = alloc(FS_PATH_CAP)
+        if (Fs.scratch == null) {
+            return 0
+        }
+    }
+    Fs.content[0] = 0
+    Fs.user[0] = 0
+    Fs.scratch[0] = 0
+    Fs.content_len = 0
+    Fs.user_len = 0
+    Fs.ready = 1
+    return 1
+}
+
+fn fs_copy_cstr(dest: *byte, cap: i64, src: *byte): i64 {
+    if (dest == null || src == null || cap < 2) {
+        return 0 - 1
+    }
+    var i: i64 = 0
+    while (src[i] != 0) {
+        if (i + 1 >= cap) {
+            return 0 - 1
+        }
+        dest[i] = src[i]
+        i = i + 1
+    }
+    dest[i] = 0
+    return i
+}
+
+fn fs_copy_str(dest: *byte, cap: i64, s: str): i64 {
+    if (dest == null || cap < 2) {
+        return 0 - 1
+    }
+    val n = s.len as i64
+    if (n + 1 > cap) {
+        return 0 - 1
+    }
+    var i: i64 = 0
+    while (i < n) {
+        dest[i] = s.ptr[i]
+        i = i + 1
+    }
+    dest[i] = 0
+    return i
+}
+
+fn fs_is_sep(b: u8): i64 {
+    if (b == 47 || b == 92) {
+        return 1
+    }
+    return 0
+}
+
+// Join left/right into out (NUL-terminated). Returns byte length excluding NUL, or -1.
+fn fs_join_into(out: *byte, cap: i64, left: *byte, right: *byte): i64 {
+    if (out == null || left == null || right == null || cap < 2) {
+        return 0 - 1
+    }
+    var i: i64 = 0
+    while (left[i] != 0) {
+        if (i + 1 >= cap) {
+            return 0 - 1
+        }
+        out[i] = left[i]
+        i = i + 1
+    }
+    var rj: i64 = 0
+    while (right[rj] != 0 && fs_is_sep(right[rj]) != 0) {
+        rj = rj + 1
+    }
+    var need_sep: i64 = 0
+    if (i > 0 && right[rj] != 0) {
+        if (fs_is_sep(out[i - 1]) == 0) {
+            need_sep = 1
+        }
+    }
+    if (need_sep != 0) {
+        if (i + 1 >= cap) {
+            return 0 - 1
+        }
+        out[i] = 47
+        i = i + 1
+    }
+    while (right[rj] != 0) {
+        if (i + 1 >= cap) {
+            return 0 - 1
+        }
+        out[i] = right[rj]
+        i = i + 1
+        rj = rj + 1
+    }
+    out[i] = 0
+    return i
+}
+
+fn fs_set_content_root(path: *byte): i64 {
+    if (Fs.ready == 0) {
+        if (fs_init() == 0) {
+            return 0
+        }
+    }
+    if (path == null || path[0] == 0) {
+        return 0
+    }
+    val n = fs_copy_cstr(Fs.content, FS_PATH_CAP, path)
+    if (n < 0) {
+        return 0
+    }
+    Fs.content_len = n
+    return 1
+}
+
+fn fs_set_user_root(path: *byte): i64 {
+    if (Fs.ready == 0) {
+        if (fs_init() == 0) {
+            return 0
+        }
+    }
+    if (path == null || path[0] == 0) {
+        return 0
+    }
+    val n = fs_copy_cstr(Fs.user, FS_PATH_CAP, path)
+    if (n < 0) {
+        return 0
+    }
+    Fs.user_len = n
+    return 1
+}
+
+// Resolve rel under content root into out. Returns length excl NUL, or -1.
+fn fs_content_path(rel: *byte, out: *byte, out_cap: i64): i64 {
+    if (Fs.ready == 0 || Fs.content_len < 1 || rel == null || out == null) {
+        return 0 - 1
+    }
+    return fs_join_into(out, out_cap, Fs.content, rel)
+}
+
+// Resolve rel under user root into out. Returns length excl NUL, or -1.
+fn fs_user_path(rel: *byte, out: *byte, out_cap: i64): i64 {
+    if (Fs.ready == 0 || Fs.user_len < 1 || rel == null || out == null) {
+        return 0 - 1
+    }
+    return fs_join_into(out, out_cap, Fs.user, rel)
+}
+
+// Read up to cap bytes from content-root/rel into dest. Returns nbytes, or -1.
+fn fs_open_content(rel: *byte, dest: *byte, cap: i64): i64 {
+    if (dest == null || cap <= 0 || rel == null) {
+        return 0 - 1
+    }
+    if (Fs.scratch == null) {
+        return 0 - 1
+    }
+    val n = fs_content_path(rel, Fs.scratch, FS_PATH_CAP)
+    if (n < 0) {
+        return 0 - 1
+    }
+    val (got, err) = io.read_into(c.fromCStr(Fs.scratch as *const c.char), dest, cap as usize)
+    if (err != null) {
+        return 0 - 1
+    }
+    return got as i64
+}
+
+fn fs_path_exists_cstr(path: *byte): i64 {
+    if (path == null || path[0] == 0) {
+        return 0
+    }
+    // Prefer fopen/fclose from portable std.c (open/close are POSIX-only bindings).
+    val f = c.fopen(path as *const c.char, c"rb")
+    if (f == null) {
+        return 0
+    }
+    c.fclose(f!!)
+    return 1
+}
+
+// True when content-root/rel exists and is reachable.
+fn fs_content_exists(rel: *byte): i64 {
+    if (Fs.scratch == null || rel == null) {
+        return 0
+    }
+    val n = fs_content_path(rel, Fs.scratch, FS_PATH_CAP)
+    if (n < 0) {
+        return 0
+    }
+    return fs_path_exists_cstr(Fs.scratch)
+}
+
+// Create one directory (succeeds if it already exists).
+fn fs_mkdir_one(path: *byte): i64 {
+    if (path == null || path[0] == 0) {
+        return 0
+    }
+    if (mkdir(path as *const c.char, FS_MKDIR_MODE) == 0) {
+        return 1
+    }
+    if (fs_path_exists_cstr(path) != 0) {
+        return 1
+    }
+    return 0
+}
+
+// mkdir -p for a NUL-terminated absolute/relative path in a mutable buffer.
+fn fs_mkdir_p(path: *byte): i64 {
+    if (path == null || path[0] == 0) {
+        return 0
+    }
+    var i: i64 = 0
+    // Skip drive prefix on Windows-shaped paths (C:…).
+    if (path[0] != 0 && path[1] == 58) {
+        i = 2
+    }
+    while (path[i] != 0 && fs_is_sep(path[i]) != 0) {
+        i = i + 1
+    }
+    var k = i
+    while (path[k] != 0) {
+        if (fs_is_sep(path[k]) != 0 && k > 0) {
+            path[k] = 0
+            if (fs_mkdir_one(path) == 0) {
+                path[k] = 47
+                return 0
+            }
+            path[k] = 47
+        }
+        k = k + 1
+    }
+    return fs_mkdir_one(path)
+}
+
+// Default writable root: $XDG_DATA_HOME/<app> or $HOME/.local/share/<app>, mkdir -p.
+fn fs_ensure_user_root(app: *byte): i64 {
+    if (Fs.ready == 0) {
+        if (fs_init() == 0) {
+            return 0
+        }
+    }
+    if (app == null || app[0] == 0) {
+        return 0
+    }
+    var base: [4096]u8
+    val (xdg, xdg_ok) = os.env("XDG_DATA_HOME")
+    if (xdg_ok && xdg.len > 0) {
+        val n = fs_copy_str(base[..].ptr, FS_PATH_CAP, xdg)
+        if (n < 0) {
+            return 0
+        }
+    } else {
+        val (home, home_ok) = os.home()
+        if (!home_ok || home.len == 0) {
+            return 0
+        }
+        val hn = fs_copy_str(Fs.scratch, FS_PATH_CAP, home)
+        if (hn < 0) {
+            return 0
+        }
+        val jn = fs_join_into(base[..].ptr, FS_PATH_CAP, Fs.scratch, c".local/share" as *byte)
+        if (jn < 0) {
+            return 0
+        }
+    }
+    val full = fs_join_into(Fs.user, FS_PATH_CAP, base[..].ptr, app)
+    if (full < 0) {
+        return 0
+    }
+    Fs.user_len = full
+    if (fs_mkdir_p(Fs.user) == 0) {
+        return 0
+    }
+    return 1
+}

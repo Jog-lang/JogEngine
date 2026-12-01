@@ -1,17 +1,23 @@
 // Hybrid demo: scene + bus + level + physics + WASD + mouse look + PresentBackend + M map (JOG-252…261).
 // Proof shell for the hybrid 2D/3D stack (not Dust2). Wires replaceable seams with stock impls.
+// Offline M1/M4: engine.fs content/user roots + engine.platform_sdl stock Platform/soft present.
+// Demo still owns map/prop content (JOG-268) via seed.jog.
 //
 // Frame (via engine.app PhaseQueue):
-//   POLL  — SDL → bus_push_*; bus_dispatch INPUT (KEY→nav/mapui, MOVE→look, MOUSE→click)
+//   POLL  — SdlPlatform → bus_push_*; bus_dispatch INPUT (KEY→nav/mapui, MOVE→look, MOUSE→click)
 //   SIM   — tick bus; phys_step; nav_step (if map closed); level_rebuild → phys_rebuild
 //   PRESENT — gfx_present (CPU DDA/2D) then mapui_draw overlay; bus frame_end
-// After app_frame: sync relative-mouse lock from mapui; upload gfx fb → SDL texture.
-// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD wall walk + look clamp + map click-edit + DDA).
+// After app_frame: sdl_shell_sync_mouse + sdl_shell_present (soft fb → streaming texture).
+// Smoke: JOGENGINE_HYBRID_SMOKE=1 (WASD wall walk + look clamp + map click-edit + DDA + fs).
+import std.c
 import std.os
+import std.io
 import jog_sdl.sdl
 import jog_engine.engine.core
 import jog_engine.engine.world
 import jog_engine.engine.app
+import jog_engine.engine.fs
+import jog_engine.engine.platform_sdl
 import jog_engine.engine.scene
 import jog_engine.engine.bus
 import jog_engine.engine.level
@@ -41,7 +47,6 @@ var g_player: i64 = 0
 var poll_hits: i64 = 0
 var sim_hits: i64 = 0
 var present_hits: i64 = 0
-var platform_quit: i64 = 0
 var bus_quit: i64 = 0
 var bus_input_seen: i64 = 0
 var bus_sim_seen: i64 = 0
@@ -53,8 +58,6 @@ var gfx_present_hits: i64 = 0
 var smoke_map_pushed: i64 = 0
 var smoke_click_pushed: i64 = 0
 var smoke_look_pushed: i64 = 0
-var smoke_mode: i64 = 0
-var mouse_lock: i64 = 0
 val MOUSE_BTN_LEFT: i64 = 1
 
 fn wants_smoke(): i64 {
@@ -68,57 +71,54 @@ fn wants_smoke(): i64 {
     return 0
 }
 
-struct SdlPlatform {
-    ev: EventBuf
-    quit: i64
-}
-
-fn *SdlPlatform.poll_events() {
-    while (self.ev.poll()) {
-        val kind = self.ev.kind()
-        if (kind == EventTypeId.Quit || kind == EventTypeId.WindowCloseRequested) {
-            self.quit = 1
-            bus_push_quit()
-        }
-        if (kind == EventTypeId.KeyDown) {
-            val sc = self.ev.scancode()
-            bus_push_key(sc as i64, 1)
-            if (sc == Scancode.Escape) {
-                self.quit = 1
-                bus_push_quit()
-            }
-        }
-        if (kind == EventTypeId.KeyUp) {
-            bus_push_key(self.ev.scancode() as i64, 0)
-        }
-        if (kind == EventTypeId.MouseButtonDown || kind == EventTypeId.MouseButtonUp) {
-            var down: i64 = 0
-            if (kind == EventTypeId.MouseButtonDown) {
-                down = 1
-            }
-            // Window pixels → soft FB space for map hit-testing.
-            val wx = self.ev.mouse_x() as i64
-            val wy = self.ev.mouse_y() as i64
-            val fx = (wx * FB_W) / (WIN_W as i64)
-            val fy = (wy * FB_H) / (WIN_H as i64)
-            bus_push_mouse(fx, fy, self.ev.mouse_button(), down)
-        }
+// Prove M1: content root resolve + user-dir write/read round-trip (demo-owned paths).
+fn smoke_fs_roots(): i64 {
+    if (fs_init() == 0) {
+        return 0
     }
-    // Relative look while map closed (mouse lock on). Drain SDL relative delta → bus.
-    // Smoke drives look via bus only — ignore device deltas (grab flush would spin facing).
-    if (mapui_wants_mouse_lock() != 0 && smoke_mode == 0) {
-        val mouse = GetRelativeMouseDelta()
-        val dx = mouse.x as i64
-        val dy = mouse.y as i64
-        if (dx != 0 || dy != 0) {
-            bus_push_mouse_move(dx, dy)
-        }
+    // Content root = demo cwd (seed.jog / jog.mod live here when run from examples/hybrid_demo).
+    if (fs_set_content_root(c"." as *byte) == 0) {
+        return 0
     }
-    platform_quit = self.quit
-}
-
-fn *SdlPlatform.should_quit(): i64 {
-    return self.quit
+    if (fs_content_exists(c"jog.mod" as *byte) == 0) {
+        return 0
+    }
+    if (fs_ensure_user_root(c"jogengine-hybrid" as *byte) == 0) {
+        return 0
+    }
+    var path_buf: [4096]u8
+    val pn = fs_user_path(c"smoke-m1.txt" as *byte, path_buf[..].ptr, 4096)
+    if (pn < 1) {
+        return 0
+    }
+    val path = c.fromCStr(path_buf[..].ptr as *const c.char)
+    val marker = "hybrid-m1-ok"
+    var payload = bytes()
+    payload.ptr = marker.ptr
+    payload.len = marker.len
+    val werr = io.write_all(path, payload)
+    if (werr != null) {
+        return 0
+    }
+    var got: [64]u8
+    val (n, rerr) = io.read_into(path, got[..].ptr, 64)
+    if (rerr != null || n != marker.len) {
+        return 0
+    }
+    var i: usize = 0
+    while (i < marker.len) {
+        if (got[i] != marker.ptr[i]) {
+            return 0
+        }
+        i = i + 1
+    }
+    // Content open of a known demo file (at least one byte).
+    var head: [32]u8
+    val cn = fs_open_content(c"jog.mod" as *byte, head[..].ptr, 32)
+    if (cn < 1) {
+        return 0
+    }
+    return 1
 }
 
 // BusRunner — KEY/MOUSE → nav + look + mapui click-edit; counts phase hits; honors QUIT.
@@ -347,9 +347,19 @@ fn smoke_physics_resolve(s: *Scene): i64 {
 
 fn main() {
     val smoke = wants_smoke()
-    smoke_mode = smoke
     jobs_set_serial(1)
     jobs_init_pool(1)
+
+    if (fs_init() == 0) {
+        panic("hybrid_demo fs_init failed\n")
+    }
+    // Demo-owned content root (JOG-268): run from examples/hybrid_demo so "." sees seed/jog.mod.
+    if (fs_set_content_root(c"." as *byte) == 0) {
+        panic("hybrid_demo fs_set_content_root failed\n")
+    }
+    if (fs_ensure_user_root(c"jogengine-hybrid" as *byte) == 0) {
+        panic("hybrid_demo fs_ensure_user_root failed\n")
+    }
 
     if (app_init(0.016) == 0) {
         panic("hybrid_demo app_init failed\n")
@@ -444,26 +454,19 @@ fn main() {
         panic("hybrid_demo register present failed\n")
     }
 
-    if Init(InitFlag.Video) != null {
+    if (plat_sdl_init_video() == 0) {
         panic("hybrid_demo SDL Init failed\n")
     }
-    val (win, win_err) = CreateWindow(c"JogEngine hybrid_demo", WIN_W, WIN_H, WindowFlag.Resizable)
-    if (win_err != null || !win.ok()) {
-        panic("hybrid_demo CreateWindow failed\n")
-    }
-    val (ren, ren_err) = win.create_renderer()
-    if (ren_err != null || !ren.ok()) {
-        panic("hybrid_demo CreateRenderer failed\n")
-    }
-    val (tex, tex_err) = ren.create_streaming_texture(FB_W32, FB_H32)
-    if (tex_err != null || !tex.ok()) {
-        panic("hybrid_demo create_streaming_texture failed\n")
+    var shell = sdl_shell_open(c"JogEngine hybrid_demo", WIN_W, WIN_H, FB_W32, FB_H32)
+    if (sdl_shell_ok(&shell) == 0) {
+        panic("hybrid_demo sdl_shell_open failed\n")
     }
 
     gfx_set_backend(GFX_BACKEND_CPU)
     gfx_set_view(GFX_VIEW_3D)
 
-    var platform = SdlPlatform(ev: make_event_buf(), quit: 0)
+    // Smoke ignores device relative deltas (bus-driven look only).
+    var platform = sdl_platform(WIN_W as i64, WIN_H as i64, FB_W, FB_H, smoke)
     var clock = core_timing_clock()
     var runner = DemoRunner(tag: 0)
     var stock_bus = bus_default()
@@ -502,14 +505,16 @@ fn main() {
     phys_step_hits = 0
     gfx_present_hits = 0
     // FPS-style lock while map closed; unlock when M opens the overlay.
-    mouse_lock = 1
-    win.set_relative_mouse(true)
+    sdl_shell_sync_mouse(&shell, 1)
     // Drop the relative-mode grab flush so the first frame does not yaw wildly.
-    GetRelativeMouseDelta()
+    sdl_shell_flush_rel_mouse()
 
     print("hybrid_demo: WASD + mouse look + PresentBackend CPU + M map; smoke via JOGENGINE_HYBRID_SMOKE=1\n")
 
     if (smoke != 0) {
+        if (smoke_fs_roots() == 0) {
+            panic("hybrid_demo fs roots failed\n")
+        }
         if (smoke_level_mutate(&scene) == 0) {
             panic("hybrid_demo level mutate failed\n")
         }
@@ -552,32 +557,19 @@ fn main() {
     var running: i64 = 1
     while (running != 0) {
         val quit = app_frame(clock as Clock, platform as Platform, runner as SystemRunner, &world)
-        if (quit != 0 || platform_quit != 0 || bus_quit != 0) {
+        if (quit != 0 || bus_quit != 0) {
             running = 0
             break
         }
         // Apply mouse lock policy from mapui (unlock while overlay open).
-        val want_lock = mapui_wants_mouse_lock()
-        if (want_lock != mouse_lock) {
-            if (want_lock != 0) {
-                win.set_relative_mouse(true)
-            } else {
-                win.set_relative_mouse(false)
-            }
-            mouse_lock = want_lock
-        }
+        sdl_shell_sync_mouse(&shell, mapui_wants_mouse_lock())
 
-        // PresentBackend fb (+ map overlay) → window.
+        // PresentBackend fb (+ map overlay) → window via stock soft present.
         if (gfx_fb_ptr() != null) {
-            tex.update(pix)
-            ren.set_draw_color(color(28, 32, 40, 255))
-            ren.clear()
-            ren.draw_texture(tex)
-            ren.present()
+            sdl_shell_present(&shell, pix, 28, 32, 40, 255)
         } else {
-            ren.set_draw_color(color(28, 32, 40, 255))
-            ren.clear()
-            ren.present()
+            var empty: []u8
+            sdl_shell_present(&shell, empty, 28, 32, 40, 255)
         }
 
         frames = frames + 1
@@ -785,7 +777,7 @@ fn main() {
         if (mapui_wants_mouse_lock() != 0) {
             panic("hybrid_demo mouse still locked with map open\n")
         }
-        if (mouse_lock != 0) {
+        if (shell.mouse_lock != 0) {
             panic("hybrid_demo mouse_lock flag stale\n")
         }
         // Toggle closed via controller seam, then reopen for leave-state clarity.
@@ -828,9 +820,6 @@ fn main() {
     }
 
     print("hybrid_demo exit\n")
-    win.set_relative_mouse(false)
-    tex.destroy()
-    ren.destroy()
-    win.destroy()
-    Quit()
+    sdl_shell_close(&shell)
+    plat_sdl_quit()
 }
