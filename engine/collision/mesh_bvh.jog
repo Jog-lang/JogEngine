@@ -1,0 +1,1035 @@
+// engine.collision — static triangle mesh + AABB BVH + capsule/sphere narrowphase (Option 2).
+// Same package as collision.jog / collision3.jog. Scalar / SoA APIs; ≤6 args (SysV Friction).
+// Build: add triangles or axis boxes → cm_build_bvh. Query: capsule/sphere AABB vs BVH,
+// closest-feature tests, iterative push-out (2–4 passes). Contacts in cm_out_*.
+
+import std.math
+
+// Caps sized for hybrid/tile maps (~1k tris) so jogrt bump still fits GPU/OBJ smoke.
+val CM_TRI_CAP: i64 = 1024
+val CM_NODE_CAP: i64 = 2048
+val CM_QUERY_CAP: i64 = 128
+val CM_STACK_CAP: i64 = 64
+val CM_BUILD_STACK: i64 = 64
+val CM_RESOLVE_ITERS: i64 = 4
+val CM_EPS: f64 = 0.0001
+val CM_SKIN: f64 = 0.001
+
+// Triangle SoA (world space, milli-fixed via cm_pokef — signed).
+var cm_tri_n: i64 = 0
+var cm_ax: *byte = null
+var cm_ay: *byte = null
+var cm_az: *byte = null
+var cm_bx: *byte = null
+var cm_by: *byte = null
+var cm_bz: *byte = null
+var cm_cx: *byte = null
+var cm_cy: *byte = null
+var cm_cz: *byte = null
+
+// Build permutation + centroid scratch (i64 indices / milli centroids).
+var cm_order: *byte = null
+var cm_cent_x: *byte = null
+var cm_cent_y: *byte = null
+var cm_cent_z: *byte = null
+
+// BVH nodes: bounds + left/right. Leaf when left < 0: tri index = -(left + 1).
+var cm_node_n: i64 = 0
+var cm_nminx: *byte = null
+var cm_nminy: *byte = null
+var cm_nminz: *byte = null
+var cm_nmaxx: *byte = null
+var cm_nmaxy: *byte = null
+var cm_nmaxz: *byte = null
+var cm_nleft: *byte = null
+var cm_nright: *byte = null
+var cm_ready: i64 = 0
+
+// Query scratch: candidate triangle indices.
+var cm_query_n: i64 = 0
+var cm_query: *byte = null
+var cm_stack: *byte = null
+
+// Capsule / sphere (world). Capsule segment tip0→tip1 + radius; sphere uses tip0==tip1.
+var cm_c0x: f64 = 0.0
+var cm_c0y: f64 = 0.0
+var cm_c0z: f64 = 0.0
+var cm_c1x: f64 = 0.0
+var cm_c1y: f64 = 0.0
+var cm_c1z: f64 = 0.0
+var cm_cr: f64 = 0.25
+
+// Deepest contact from last collide (normal points out of mesh / into capsule).
+var cm_hit: i64 = 0
+var cm_hnx: f64 = 0.0
+var cm_hny: f64 = 0.0
+var cm_hnz: f64 = 0.0
+var cm_hdepth: f64 = 0.0
+var cm_htri: i64 = 0
+var cm_contacts: i64 = 0
+
+// Resolve output position (capsule tip0 after push-out; tip1 translated equally).
+var cm_out_x: f64 = 0.0
+var cm_out_y: f64 = 0.0
+var cm_out_z: f64 = 0.0
+var cm_out_hit: i64 = 0
+
+// Narrowphase scratch (set before helpers; avoids >6 args).
+var cm_px: f64 = 0.0
+var cm_py: f64 = 0.0
+var cm_pz: f64 = 0.0
+var cm_qx: f64 = 0.0
+var cm_qy: f64 = 0.0
+var cm_qz: f64 = 0.0
+var cm_tax: f64 = 0.0
+var cm_tay: f64 = 0.0
+var cm_taz: f64 = 0.0
+var cm_tbx: f64 = 0.0
+var cm_tby: f64 = 0.0
+var cm_tbz: f64 = 0.0
+var cm_tcx: f64 = 0.0
+var cm_tcy: f64 = 0.0
+var cm_tcz: f64 = 0.0
+
+fn cm_pokef(p: *byte, i: i64, v: f64) {
+    val milli = (v * MILLI_SCALE) as i64
+    coll_poke64(p, i, milli)
+}
+
+fn cm_peekf(p: *byte, i: i64): f64 {
+    val milli = coll_peek64(p, i)
+    return (milli as f64) / MILLI_SCALE
+}
+
+fn cm_ok(): i64 {
+    return cm_ready
+}
+
+fn cm_tri_count(): i64 {
+    return cm_tri_n
+}
+
+fn cm_node_count(): i64 {
+    return cm_node_n
+}
+
+fn cm_contacts_get(): i64 {
+    return cm_contacts
+}
+
+fn cm_out_pos_x(): f64 {
+    return cm_out_x
+}
+
+fn cm_out_pos_y(): f64 {
+    return cm_out_y
+}
+
+fn cm_out_pos_z(): f64 {
+    return cm_out_z
+}
+
+fn cm_out_blocked(): i64 {
+    return cm_out_hit
+}
+
+fn cm_hit_depth(): f64 {
+    return cm_hdepth
+}
+
+fn cm_hit_nx(): f64 {
+    return cm_hnx
+}
+
+fn cm_hit_ny(): f64 {
+    return cm_hny
+}
+
+fn cm_hit_nz(): f64 {
+    return cm_hnz
+}
+
+fn cm_ensure(): i64 {
+    if (cm_ax != null) {
+        return 1
+    }
+    cm_ax = alloc(CM_TRI_CAP * 8)
+    cm_ay = alloc(CM_TRI_CAP * 8)
+    cm_az = alloc(CM_TRI_CAP * 8)
+    cm_bx = alloc(CM_TRI_CAP * 8)
+    cm_by = alloc(CM_TRI_CAP * 8)
+    cm_bz = alloc(CM_TRI_CAP * 8)
+    cm_cx = alloc(CM_TRI_CAP * 8)
+    cm_cy = alloc(CM_TRI_CAP * 8)
+    cm_cz = alloc(CM_TRI_CAP * 8)
+    cm_order = alloc(CM_TRI_CAP * 8)
+    cm_cent_x = alloc(CM_TRI_CAP * 8)
+    cm_cent_y = alloc(CM_TRI_CAP * 8)
+    cm_cent_z = alloc(CM_TRI_CAP * 8)
+    cm_nminx = alloc(CM_NODE_CAP * 8)
+    cm_nminy = alloc(CM_NODE_CAP * 8)
+    cm_nminz = alloc(CM_NODE_CAP * 8)
+    cm_nmaxx = alloc(CM_NODE_CAP * 8)
+    cm_nmaxy = alloc(CM_NODE_CAP * 8)
+    cm_nmaxz = alloc(CM_NODE_CAP * 8)
+    cm_nleft = alloc(CM_NODE_CAP * 8)
+    cm_nright = alloc(CM_NODE_CAP * 8)
+    cm_query = alloc(CM_QUERY_CAP * 8)
+    cm_stack = alloc(CM_STACK_CAP * 8)
+    if (cm_ax == null || cm_ay == null || cm_az == null || cm_bx == null || cm_by == null || cm_bz == null || cm_cx == null || cm_cy == null || cm_cz == null) {
+        return 0
+    }
+    if (cm_order == null || cm_cent_x == null || cm_cent_y == null || cm_cent_z == null) {
+        return 0
+    }
+    if (cm_nminx == null || cm_nminy == null || cm_nminz == null || cm_nmaxx == null || cm_nmaxy == null || cm_nmaxz == null || cm_nleft == null || cm_nright == null) {
+        return 0
+    }
+    if (cm_query == null || cm_stack == null) {
+        return 0
+    }
+    return 1
+}
+
+fn cm_clear() {
+    cm_tri_n = 0
+    cm_node_n = 0
+    cm_ready = 0
+    cm_query_n = 0
+    cm_hit = 0
+    cm_contacts = 0
+    cm_hdepth = 0.0
+}
+
+// Full triangle via scratch A/B/C (cm_set_a/b/c) — keeps each call ≤6 float args.
+fn cm_add_tri3(): i64 {
+    // Uses cm_tax..cm_tcz scratch (A/B/C already loaded).
+    if (cm_ensure() == 0) {
+        return 0
+    }
+    if (cm_tri_n >= CM_TRI_CAP) {
+        return 0
+    }
+    val i = cm_tri_n
+    cm_pokef(cm_ax, i, cm_tax)
+    cm_pokef(cm_ay, i, cm_tay)
+    cm_pokef(cm_az, i, cm_taz)
+    cm_pokef(cm_bx, i, cm_tbx)
+    cm_pokef(cm_by, i, cm_tby)
+    cm_pokef(cm_bz, i, cm_tbz)
+    cm_pokef(cm_cx, i, cm_tcx)
+    cm_pokef(cm_cy, i, cm_tcy)
+    cm_pokef(cm_cz, i, cm_tcz)
+    cm_tri_n = cm_tri_n + 1
+    cm_ready = 0
+    return 1
+}
+
+fn cm_set_a(x: f64, y: f64, z: f64) {
+    cm_tax = x
+    cm_tay = y
+    cm_taz = z
+}
+
+fn cm_set_b(x: f64, y: f64, z: f64) {
+    cm_tbx = x
+    cm_tby = y
+    cm_tbz = z
+}
+
+fn cm_set_c(x: f64, y: f64, z: f64) {
+    cm_tcx = x
+    cm_tcy = y
+    cm_tcz = z
+}
+
+// Two tris for a quad given as A-B-C-D in cm scratch: A=cm_tax.., B=cm_tbx.., C=cm_tcx.., D via tip0 temporarily.
+var cm_tdx: f64 = 0.0
+var cm_tdy: f64 = 0.0
+var cm_tdz: f64 = 0.0
+
+fn cm_set_d(x: f64, y: f64, z: f64) {
+    cm_tdx = x
+    cm_tdy = y
+    cm_tdz = z
+}
+
+fn cm_add_quad(): i64 {
+    // Tris: A-B-C and A-C-D (scratch A/B/C/D).
+    if (cm_add_tri3() == 0) {
+        return 0
+    }
+    cm_tbx = cm_tcx
+    cm_tby = cm_tcy
+    cm_tbz = cm_tcz
+    cm_tcx = cm_tdx
+    cm_tcy = cm_tdy
+    cm_tcz = cm_tdz
+    return cm_add_tri3()
+}
+
+// Axis-aligned box → 12 triangles (same topology as wall_mesh unit cubes).
+fn cm_add_box(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64): i64 {
+    // -Y
+    cm_set_a(x0, y0, z0)
+    cm_set_b(x1, y0, z0)
+    cm_set_c(x1, y0, z1)
+    cm_set_d(x0, y0, z1)
+    if (cm_add_quad() == 0) {
+        return 0
+    }
+    // +Y
+    cm_set_a(x1, y1, z0)
+    cm_set_b(x0, y1, z0)
+    cm_set_c(x0, y1, z1)
+    cm_set_d(x1, y1, z1)
+    if (cm_add_quad() == 0) {
+        return 0
+    }
+    // -X
+    cm_set_a(x0, y1, z0)
+    cm_set_b(x0, y0, z0)
+    cm_set_c(x0, y0, z1)
+    cm_set_d(x0, y1, z1)
+    if (cm_add_quad() == 0) {
+        return 0
+    }
+    // +X
+    cm_set_a(x1, y0, z0)
+    cm_set_b(x1, y1, z0)
+    cm_set_c(x1, y1, z1)
+    cm_set_d(x1, y0, z1)
+    if (cm_add_quad() == 0) {
+        return 0
+    }
+    // -Z
+    cm_set_a(x0, y0, z0)
+    cm_set_b(x0, y1, z0)
+    cm_set_c(x1, y1, z0)
+    cm_set_d(x1, y0, z0)
+    if (cm_add_quad() == 0) {
+        return 0
+    }
+    // +Z
+    cm_set_a(x0, y0, z1)
+    cm_set_b(x1, y0, z1)
+    cm_set_c(x1, y1, z1)
+    cm_set_d(x0, y1, z1)
+    if (cm_add_quad() == 0) {
+        return 0
+    }
+    return 1
+}
+
+fn cm_load_tri(i: i64) {
+    cm_tax = cm_peekf(cm_ax, i)
+    cm_tay = cm_peekf(cm_ay, i)
+    cm_taz = cm_peekf(cm_az, i)
+    cm_tbx = cm_peekf(cm_bx, i)
+    cm_tby = cm_peekf(cm_by, i)
+    cm_tbz = cm_peekf(cm_bz, i)
+    cm_tcx = cm_peekf(cm_cx, i)
+    cm_tcy = cm_peekf(cm_cy, i)
+    cm_tcz = cm_peekf(cm_cz, i)
+}
+
+fn cm_tri_bounds(i: i64) {
+    cm_load_tri(i)
+    cm_px = minf(cm_tax, minf(cm_tbx, cm_tcx))
+    cm_py = minf(cm_tay, minf(cm_tby, cm_tcy))
+    cm_pz = minf(cm_taz, minf(cm_tbz, cm_tcz))
+    cm_qx = maxf(cm_tax, maxf(cm_tbx, cm_tcx))
+    cm_qy = maxf(cm_tay, maxf(cm_tby, cm_tcy))
+    cm_qz = maxf(cm_taz, maxf(cm_tbz, cm_tcz))
+}
+
+fn cm_alloc_node(): i64 {
+    if (cm_node_n >= CM_NODE_CAP) {
+        return 0 - 1
+    }
+    val n = cm_node_n
+    cm_node_n = cm_node_n + 1
+    return n
+}
+
+fn cm_node_set_bounds(ni: i64) {
+    // Bounds already in cm_px..cm_qz.
+    cm_pokef(cm_nminx, ni, cm_px)
+    cm_pokef(cm_nminy, ni, cm_py)
+    cm_pokef(cm_nminz, ni, cm_pz)
+    cm_pokef(cm_nmaxx, ni, cm_qx)
+    cm_pokef(cm_nmaxy, ni, cm_qy)
+    cm_pokef(cm_nmaxz, ni, cm_qz)
+}
+
+fn cm_bounds_of_range(start: i64, count: i64) {
+    var first = 1
+    var i = start
+    var rminx = 0.0
+    var rminy = 0.0
+    var rminz = 0.0
+    var rmaxx = 0.0
+    var rmaxy = 0.0
+    var rmaxz = 0.0
+    while (i < start + count) {
+        val ti = coll_peek64(cm_order, i)
+        cm_tri_bounds(ti)
+        if (first != 0) {
+            rminx = cm_px
+            rminy = cm_py
+            rminz = cm_pz
+            rmaxx = cm_qx
+            rmaxy = cm_qy
+            rmaxz = cm_qz
+            first = 0
+        } else {
+            rminx = minf(rminx, cm_px)
+            rminy = minf(rminy, cm_py)
+            rminz = minf(rminz, cm_pz)
+            rmaxx = maxf(rmaxx, cm_qx)
+            rmaxy = maxf(rmaxy, cm_qy)
+            rmaxz = maxf(rmaxz, cm_qz)
+        }
+        i = i + 1
+    }
+    cm_px = rminx
+    cm_py = rminy
+    cm_pz = rminz
+    cm_qx = rmaxx
+    cm_qy = rmaxy
+    cm_qz = rmaxz
+}
+
+fn cm_partition(start: i64, count: i64, axis: i64): i64 {
+    // Median split on centroid along axis. Returns mid relative offset (count/2 style).
+    var i = start
+    while (i < start + count) {
+        val ti = coll_peek64(cm_order, i)
+        cm_load_tri(ti)
+        val cx = (cm_tax + cm_tbx + cm_tcx) / 3.0
+        val cy = (cm_tay + cm_tby + cm_tcy) / 3.0
+        val cz = (cm_taz + cm_tbz + cm_tcz) / 3.0
+        cm_pokef(cm_cent_x, i, cx)
+        cm_pokef(cm_cent_y, i, cy)
+        cm_pokef(cm_cent_z, i, cz)
+        i = i + 1
+    }
+    // Simple bubble / selection toward median for small partitions (maps are tiny).
+    val mid = start + count / 2
+    var a = start
+    while (a < mid) {
+        var best = a
+        var b = a + 1
+        while (b < start + count) {
+            var va = 0.0
+            var vb = 0.0
+            if (axis == 0) {
+                va = cm_peekf(cm_cent_x, best)
+                vb = cm_peekf(cm_cent_x, b)
+            } else {
+                if (axis == 1) {
+                    va = cm_peekf(cm_cent_y, best)
+                    vb = cm_peekf(cm_cent_y, b)
+                } else {
+                    va = cm_peekf(cm_cent_z, best)
+                    vb = cm_peekf(cm_cent_z, b)
+                }
+            }
+            if (vb < va) {
+                best = b
+            }
+            b = b + 1
+        }
+        if (best != a) {
+            val tord = coll_peek64(cm_order, a)
+            coll_poke64(cm_order, a, coll_peek64(cm_order, best))
+            coll_poke64(cm_order, best, tord)
+            val tx = cm_peekf(cm_cent_x, a)
+            val ty = cm_peekf(cm_cent_y, a)
+            val tz = cm_peekf(cm_cent_z, a)
+            cm_pokef(cm_cent_x, a, cm_peekf(cm_cent_x, best))
+            cm_pokef(cm_cent_y, a, cm_peekf(cm_cent_y, best))
+            cm_pokef(cm_cent_z, a, cm_peekf(cm_cent_z, best))
+            cm_pokef(cm_cent_x, best, tx)
+            cm_pokef(cm_cent_y, best, ty)
+            cm_pokef(cm_cent_z, best, tz)
+        }
+        a = a + 1
+    }
+    var left_n = count / 2
+    if (left_n < 1) {
+        left_n = 1
+    }
+    if (left_n >= count) {
+        left_n = count - 1
+    }
+    return left_n
+}
+
+// Explicit build stack entries: start, count, parent_node, which_child (0=left,1=right,2=root).
+// Flattened: process with a small work stack of (start,count) pairs and parent links.
+var cm_bst_start: *byte = null
+var cm_bst_count: *byte = null
+var cm_bst_parent: *byte = null
+var cm_bst_side: *byte = null
+var cm_bst_n: i64 = 0
+
+fn cm_bst_ensure(): i64 {
+    if (cm_bst_start != null) {
+        return 1
+    }
+    cm_bst_start = alloc(CM_BUILD_STACK * 8)
+    cm_bst_count = alloc(CM_BUILD_STACK * 8)
+    cm_bst_parent = alloc(CM_BUILD_STACK * 8)
+    cm_bst_side = alloc(CM_BUILD_STACK * 8)
+    if (cm_bst_start == null || cm_bst_count == null || cm_bst_parent == null || cm_bst_side == null) {
+        return 0
+    }
+    return 1
+}
+
+fn cm_bst_push(start: i64, count: i64, parent: i64, side: i64): i64 {
+    if (cm_bst_n >= CM_BUILD_STACK) {
+        return 0
+    }
+    coll_poke64(cm_bst_start, cm_bst_n, start)
+    coll_poke64(cm_bst_count, cm_bst_n, count)
+    coll_poke64(cm_bst_parent, cm_bst_n, parent)
+    coll_poke64(cm_bst_side, cm_bst_n, side)
+    cm_bst_n = cm_bst_n + 1
+    return 1
+}
+
+fn cm_build_bvh(): i64 {
+    cm_ready = 0
+    cm_node_n = 0
+    if (cm_tri_n <= 0) {
+        return 0
+    }
+    if (cm_ensure() == 0 || cm_bst_ensure() == 0) {
+        return 0
+    }
+    var i: i64 = 0
+    while (i < cm_tri_n) {
+        coll_poke64(cm_order, i, i)
+        i = i + 1
+    }
+    cm_bst_n = 0
+    if (cm_bst_push(0, cm_tri_n, 0 - 1, 2) == 0) {
+        return 0
+    }
+    while (cm_bst_n > 0) {
+        cm_bst_n = cm_bst_n - 1
+        val start = coll_peek64(cm_bst_start, cm_bst_n)
+        val count = coll_peek64(cm_bst_count, cm_bst_n)
+        val parent = coll_peek64(cm_bst_parent, cm_bst_n)
+        val side = coll_peek64(cm_bst_side, cm_bst_n)
+        val ni = cm_alloc_node()
+        if (ni < 0) {
+            return 0
+        }
+        cm_bounds_of_range(start, count)
+        cm_node_set_bounds(ni)
+        if (parent >= 0) {
+            if (side == 0) {
+                coll_poke64(cm_nleft, parent, ni)
+            } else {
+                coll_poke64(cm_nright, parent, ni)
+            }
+        }
+        if (count == 1) {
+            val ti = coll_peek64(cm_order, start)
+            // Leaf: left = -(tri+1), right unused.
+            coll_poke64(cm_nleft, ni, 0 - (ti + 1))
+            coll_poke64(cm_nright, ni, 0 - 1)
+        } else {
+            val dx = cm_qx - cm_px
+            val dy = cm_qy - cm_py
+            val dz = cm_qz - cm_pz
+            var axis: i64 = 0
+            if (dy > dx && dy >= dz) {
+                axis = 1
+            } else {
+                if (dz > dx && dz > dy) {
+                    axis = 2
+                }
+            }
+            val left_n = cm_partition(start, count, axis)
+            coll_poke64(cm_nleft, ni, 0 - 1)
+            coll_poke64(cm_nright, ni, 0 - 1)
+            // Push right then left so left is processed next (optional).
+            if (cm_bst_push(start + left_n, count - left_n, ni, 1) == 0) {
+                return 0
+            }
+            if (cm_bst_push(start, left_n, ni, 0) == 0) {
+                return 0
+            }
+        }
+    }
+    cm_ready = 1
+    return 1
+}
+
+var cm_qminx: f64 = 0.0
+var cm_qminy: f64 = 0.0
+var cm_qminz: f64 = 0.0
+var cm_qmaxx: f64 = 0.0
+var cm_qmaxy: f64 = 0.0
+var cm_qmaxz: f64 = 0.0
+
+fn cm_node_overlaps(ni: i64): i64 {
+    val minx = cm_peekf(cm_nminx, ni)
+    val miny = cm_peekf(cm_nminy, ni)
+    val minz = cm_peekf(cm_nminz, ni)
+    val maxx = cm_peekf(cm_nmaxx, ni)
+    val maxy = cm_peekf(cm_nmaxy, ni)
+    val maxz = cm_peekf(cm_nmaxz, ni)
+    if (cm_qmaxx < minx || maxx < cm_qminx) {
+        return 0
+    }
+    if (cm_qmaxy < miny || maxy < cm_qminy) {
+        return 0
+    }
+    if (cm_qmaxz < minz || maxz < cm_qminz) {
+        return 0
+    }
+    return 1
+}
+
+fn cm_query_aabb(): i64 {
+    cm_query_n = 0
+    if (cm_ready == 0 || cm_node_n <= 0) {
+        return 0
+    }
+    var sp: i64 = 0
+    coll_poke64(cm_stack, 0, 0)
+    sp = 1
+    while (sp > 0) {
+        sp = sp - 1
+        val ni = coll_peek64(cm_stack, sp)
+        if (cm_node_overlaps(ni) == 0) {
+            continue
+        }
+        val left = coll_peek64(cm_nleft, ni)
+        if (left < 0) {
+            val ti = 0 - (left + 1)
+            if (cm_query_n < CM_QUERY_CAP) {
+                coll_poke64(cm_query, cm_query_n, ti)
+                cm_query_n = cm_query_n + 1
+            }
+        } else {
+            val right = coll_peek64(cm_nright, ni)
+            if (sp < CM_STACK_CAP) {
+                coll_poke64(cm_stack, sp, right)
+                sp = sp + 1
+            }
+            if (sp < CM_STACK_CAP) {
+                coll_poke64(cm_stack, sp, left)
+                sp = sp + 1
+            }
+        }
+    }
+    return cm_query_n
+}
+
+// Closest point on triangle (cm_tax..) to point (cm_px..). Result → cm_qx..
+fn cm_closest_on_tri() {
+    val abx = cm_tbx - cm_tax
+    val aby = cm_tby - cm_tay
+    val abz = cm_tbz - cm_taz
+    val acx = cm_tcx - cm_tax
+    val acy = cm_tcy - cm_tay
+    val acz = cm_tcz - cm_taz
+    val apx = cm_px - cm_tax
+    val apy = cm_py - cm_tay
+    val apz = cm_pz - cm_taz
+    val d1 = abx * apx + aby * apy + abz * apz
+    val d2 = acx * apx + acy * apy + acz * apz
+    if (d1 <= 0.0 && d2 <= 0.0) {
+        cm_qx = cm_tax
+        cm_qy = cm_tay
+        cm_qz = cm_taz
+        return
+    }
+    val bpx = cm_px - cm_tbx
+    val bpy = cm_py - cm_tby
+    val bpz = cm_pz - cm_tbz
+    val d3 = abx * bpx + aby * bpy + abz * bpz
+    val d4 = acx * bpx + acy * bpy + acz * bpz
+    if (d3 >= 0.0 && d4 <= d3) {
+        cm_qx = cm_tbx
+        cm_qy = cm_tby
+        cm_qz = cm_tbz
+        return
+    }
+    val vc = d1 * d4 - d3 * d2
+    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+        val v = d1 / (d1 - d3)
+        cm_qx = cm_tax + abx * v
+        cm_qy = cm_tay + aby * v
+        cm_qz = cm_taz + abz * v
+        return
+    }
+    val cpx = cm_px - cm_tcx
+    val cpy = cm_py - cm_tcy
+    val cpz = cm_pz - cm_tcz
+    val d5 = abx * cpx + aby * cpy + abz * cpz
+    val d6 = acx * cpx + acy * cpy + acz * cpz
+    if (d6 >= 0.0 && d5 <= d6) {
+        cm_qx = cm_tcx
+        cm_qy = cm_tcy
+        cm_qz = cm_tcz
+        return
+    }
+    val vb = d5 * d2 - d1 * d6
+    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+        val w = d2 / (d2 - d6)
+        cm_qx = cm_tax + acx * w
+        cm_qy = cm_tay + acy * w
+        cm_qz = cm_taz + acz * w
+        return
+    }
+    val va = d3 * d6 - d5 * d4
+    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+        val w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+        cm_qx = cm_tbx + (cm_tcx - cm_tbx) * w
+        cm_qy = cm_tby + (cm_tcy - cm_tby) * w
+        cm_qz = cm_tbz + (cm_tcz - cm_tbz) * w
+        return
+    }
+    val denom = 1.0 / (va + vb + vc)
+    val v = vb * denom
+    val w = vc * denom
+    cm_qx = cm_tax + abx * v + acx * w
+    cm_qy = cm_tay + aby * v + acy * w
+    cm_qz = cm_taz + abz * v + acz * w
+}
+
+// Closest point on segment tip0→tip1 to point P (cm_px..). Result → cm_c0 temps reused carefully.
+// Writes closest on segment into cm_tdx..
+fn cm_closest_on_seg() {
+    val abx = cm_c1x - cm_c0x
+    val aby = cm_c1y - cm_c0y
+    val abz = cm_c1z - cm_c0z
+    val apx = cm_px - cm_c0x
+    val apy = cm_py - cm_c0y
+    val apz = cm_pz - cm_c0z
+    val ab2 = abx * abx + aby * aby + abz * abz
+    var t = 0.0
+    if (ab2 > CM_EPS) {
+        t = (apx * abx + apy * aby + apz * abz) / ab2
+        if (t < 0.0) {
+            t = 0.0
+        }
+        if (t > 1.0) {
+            t = 1.0
+        }
+    }
+    cm_tdx = cm_c0x + abx * t
+    cm_tdy = cm_c0y + aby * t
+    cm_tdz = cm_c0z + abz * t
+}
+
+fn cm_tri_normal() {
+    val e1x = cm_tbx - cm_tax
+    val e1y = cm_tby - cm_tay
+    val e1z = cm_tbz - cm_taz
+    val e2x = cm_tcx - cm_tax
+    val e2y = cm_tcy - cm_tay
+    val e2z = cm_tcz - cm_taz
+    cm_hnx = e1y * e2z - e1z * e2y
+    cm_hny = e1z * e2x - e1x * e2z
+    cm_hnz = e1x * e2y - e1y * e2x
+    val len = sqrt(cm_hnx * cm_hnx + cm_hny * cm_hny + cm_hnz * cm_hnz)
+    if (len > CM_EPS) {
+        val inv = 1.0 / len
+        cm_hnx = cm_hnx * inv
+        cm_hny = cm_hny * inv
+        cm_hnz = cm_hnz * inv
+    } else {
+        cm_hnx = 0.0
+        cm_hny = 0.0
+        cm_hnz = 1.0
+    }
+}
+
+fn cm_consider_contact(dx: f64, dy: f64, dz: f64, dist: f64, r: f64, ti: i64) {
+    if (dist >= r) {
+        return
+    }
+    val depth = r - dist
+    if (cm_hit != 0 && depth <= cm_hdepth) {
+        return
+    }
+    cm_hit = 1
+    cm_hdepth = depth
+    cm_htri = ti
+    cm_contacts = cm_contacts + 1
+    if (dist > CM_EPS) {
+        val inv = 1.0 / dist
+        cm_hnx = dx * inv
+        cm_hny = dy * inv
+        cm_hnz = dz * inv
+    } else {
+        cm_load_tri(ti)
+        cm_tri_normal()
+        // Flip normal toward capsule center (tip0).
+        val fx = cm_c0x - cm_qx
+        val fy = cm_c0y - cm_qy
+        val fz = cm_c0z - cm_qz
+        if (cm_hnx * fx + cm_hny * fy + cm_hnz * fz < 0.0) {
+            cm_hnx = 0.0 - cm_hnx
+            cm_hny = 0.0 - cm_hny
+            cm_hnz = 0.0 - cm_hnz
+        }
+    }
+}
+
+// Sphere at (cm_px..) radius r vs triangle ti. Updates deepest contact.
+fn cm_sphere_tri(ti: i64, r: f64) {
+    cm_load_tri(ti)
+    cm_closest_on_tri()
+    val dx = cm_px - cm_qx
+    val dy = cm_py - cm_qy
+    val dz = cm_pz - cm_qz
+    val dist = sqrt(dx * dx + dy * dy + dz * dz)
+    cm_consider_contact(dx, dy, dz, dist, r, ti)
+}
+
+// Capsule tip0→tip1 vs triangle: closest features via endpoint spheres + segment-vs-tri samples.
+fn cm_capsule_tri(ti: i64) {
+    val r = cm_cr
+    // Endpoint A
+    cm_px = cm_c0x
+    cm_py = cm_c0y
+    cm_pz = cm_c0z
+    cm_sphere_tri(ti, r)
+    // Endpoint B
+    cm_px = cm_c1x
+    cm_py = cm_c1y
+    cm_pz = cm_c1z
+    cm_sphere_tri(ti, r)
+    // Closest on triangle to segment: project several points (mid + edge-aware via closest-on-seg from tri verts / closest from mid).
+    cm_load_tri(ti)
+    // Midpoint of capsule
+    cm_px = (cm_c0x + cm_c1x) * 0.5
+    cm_py = (cm_c0y + cm_c1y) * 0.5
+    cm_pz = (cm_c0z + cm_c1z) * 0.5
+    cm_closest_on_tri()
+    // Closest on capsule segment to that triangle point
+    cm_px = cm_qx
+    cm_py = cm_qy
+    cm_pz = cm_qz
+    cm_closest_on_seg()
+    // Distance between cm_td (on seg) and cm_q (on tri) — but q was overwritten; recompute q from original mid query.
+    // Reload: closest on tri to segment point.
+    cm_px = cm_tdx
+    cm_py = cm_tdy
+    cm_pz = cm_tdz
+    cm_load_tri(ti)
+    cm_closest_on_tri()
+    val dx = cm_tdx - cm_qx
+    val dy = cm_tdy - cm_qy
+    val dz = cm_tdz - cm_qz
+    val dist = sqrt(dx * dx + dy * dy + dz * dz)
+    cm_consider_contact(dx, dy, dz, dist, r, ti)
+}
+
+fn cm_set_capsule(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) {
+    cm_c0x = x0
+    cm_c0y = y0
+    cm_c0z = z0
+    cm_c1x = x1
+    cm_c1y = y1
+    cm_c1z = z1
+}
+
+fn cm_set_radius(r: f64) {
+    cm_cr = r
+    if (cm_cr < 0.01) {
+        cm_cr = 0.01
+    }
+}
+
+// Vertical capsule on floor plane (x,y): tip0 at z=r, tip1 at z=height-r.
+fn cm_set_capsule_vertical(x: f64, y: f64, height: f64, r: f64) {
+    cm_cr = r
+    if (cm_cr < 0.01) {
+        cm_cr = 0.01
+    }
+    var h = height
+    if (h < cm_cr * 2.0 + CM_EPS) {
+        h = cm_cr * 2.0 + CM_EPS
+    }
+    cm_c0x = x
+    cm_c0y = y
+    cm_c0z = cm_cr
+    cm_c1x = x
+    cm_c1y = y
+    cm_c1z = h - cm_cr
+}
+
+fn cm_set_sphere(x: f64, y: f64, z: f64, r: f64) {
+    cm_c0x = x
+    cm_c0y = y
+    cm_c0z = z
+    cm_c1x = x
+    cm_c1y = y
+    cm_c1z = z
+    cm_set_radius(r)
+}
+
+fn cm_capsule_aabb() {
+    val r = cm_cr
+    cm_qminx = minf(cm_c0x, cm_c1x) - r
+    cm_qminy = minf(cm_c0y, cm_c1y) - r
+    cm_qminz = minf(cm_c0z, cm_c1z) - r
+    cm_qmaxx = maxf(cm_c0x, cm_c1x) + r
+    cm_qmaxy = maxf(cm_c0y, cm_c1y) + r
+    cm_qmaxz = maxf(cm_c0z, cm_c1z) + r
+}
+
+// Broadphase + narrowphase. Returns 1 if any contact; deepest in cm_hit_*.
+fn cm_collide_capsule(): i64 {
+    cm_hit = 0
+    cm_hdepth = 0.0
+    cm_contacts = 0
+    cm_hnx = 0.0
+    cm_hny = 0.0
+    cm_hnz = 1.0
+    if (cm_ready == 0) {
+        return 0
+    }
+    cm_capsule_aabb()
+    val n = cm_query_aabb()
+    var i: i64 = 0
+    while (i < n) {
+        val ti = coll_peek64(cm_query, i)
+        cm_capsule_tri(ti)
+        i = i + 1
+    }
+    return cm_hit
+}
+
+fn cm_collide_sphere(): i64 {
+    // Degenerate capsule.
+    cm_c1x = cm_c0x
+    cm_c1y = cm_c0y
+    cm_c1z = cm_c0z
+    return cm_collide_capsule()
+}
+
+// Iterative push-out. Writes cm_out_* as tip0 position (tip1 translated by same delta).
+fn cm_resolve_capsule(): i64 {
+    cm_out_x = cm_c0x
+    cm_out_y = cm_c0y
+    cm_out_z = cm_c0z
+    cm_out_hit = 0
+    if (cm_ready == 0) {
+        return 0
+    }
+    var iter: i64 = 0
+    while (iter < CM_RESOLVE_ITERS) {
+        if (cm_collide_capsule() == 0) {
+            break
+        }
+        cm_out_hit = 1
+        val push = cm_hdepth + CM_SKIN
+        cm_c0x = cm_c0x + cm_hnx * push
+        cm_c0y = cm_c0y + cm_hny * push
+        cm_c0z = cm_c0z + cm_hnz * push
+        cm_c1x = cm_c1x + cm_hnx * push
+        cm_c1y = cm_c1y + cm_hny * push
+        cm_c1z = cm_c1z + cm_hnz * push
+        cm_out_x = cm_c0x
+        cm_out_y = cm_c0y
+        cm_out_z = cm_c0z
+        iter = iter + 1
+    }
+    return cm_out_hit
+}
+
+// Axis move with substeps (≤ r/2) so we never tunnel through thin / box surfaces.
+// Triangle meshes are hollow: a deep teleport can sit inside a volume with no face contact.
+fn cm_axis_move(x: f64, y: f64, height: f64, r: f64, dx: f64, dy: f64): i64 {
+    var nx = x
+    var ny = y
+    var hit: i64 = 0
+    var rem_x = dx
+    var rem_y = dy
+    val max_step = r * 0.5
+    if (max_step < CM_EPS) {
+        cm_out_x = x
+        cm_out_y = y
+        cm_out_hit = 0
+        return 0
+    }
+    // X substeps
+    while (fabs(rem_x) > CM_EPS) {
+        var step = rem_x
+        if (step > max_step) {
+            step = max_step
+        }
+        if (step < 0.0 - max_step) {
+            step = 0.0 - max_step
+        }
+        val prev_x = nx
+        val prev_y = ny
+        cm_set_capsule_vertical(nx + step, ny, height, r)
+        if (cm_collide_capsule() != 0) {
+            hit = 1
+            if (cm_resolve_capsule() != 0) {
+                nx = cm_out_x
+                ny = cm_out_y
+            }
+            cm_set_capsule_vertical(nx, ny, height, r)
+            if (cm_collide_capsule() != 0) {
+                nx = prev_x
+                ny = prev_y
+            }
+            rem_x = 0.0
+        } else {
+            nx = nx + step
+            rem_x = rem_x - step
+        }
+    }
+    // Y substeps from resolved X
+    while (fabs(rem_y) > CM_EPS) {
+        var step = rem_y
+        if (step > max_step) {
+            step = max_step
+        }
+        if (step < 0.0 - max_step) {
+            step = 0.0 - max_step
+        }
+        val prev_x = nx
+        val prev_y = ny
+        cm_set_capsule_vertical(nx, ny + step, height, r)
+        if (cm_collide_capsule() != 0) {
+            hit = 1
+            if (cm_resolve_capsule() != 0) {
+                nx = cm_out_x
+                ny = cm_out_y
+            }
+            cm_set_capsule_vertical(nx, ny, height, r)
+            if (cm_collide_capsule() != 0) {
+                nx = prev_x
+                ny = prev_y
+            }
+            rem_y = 0.0
+        } else {
+            ny = ny + step
+            rem_y = rem_y - step
+        }
+    }
+    cm_out_x = nx
+    cm_out_y = ny
+    cm_out_z = cm_c0z
+    cm_out_hit = hit
+    return hit
+}
+
+// Convenience: collide_capsule_mesh-style entry for vertical player on floor plane.
+fn cm_try_move_xy(x: f64, y: f64, height: f64, r: f64, dx: f64, dy: f64): i64 {
+    return cm_axis_move(x, y, height, r, dx, dy)
+}

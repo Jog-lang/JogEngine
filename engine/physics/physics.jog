@@ -1,8 +1,10 @@
 // Replaceable tile physics (JOG-255).
-// Package: engine.physics — tile solid resolve + collision-grid wall bake.
+// Package: engine.physics — tile solid resolve + collision-grid wall bake + mesh BVH.
 //
-// Rebuild: walk level_solid tiles → coll_grid AABB bodies (id = PHYS_WALL_ID_BASE+…).
-// Move: axis-separated AABB/circle against solids; results in phys_out_* scalars.
+// Rebuild: walk level_solid tiles → coll_grid AABB bodies (id = PHYS_WALL_ID_BASE+…)
+//   and CollisionMesh boxes (12 tris/wall) → static BVH (Option 2).
+// Move: phys_try_move_circle uses capsule-vs-mesh when BVH ready; else tile AABB.
+//   phys_try_move_aabb stays tile-solid (smoke / 2D). Results in phys_out_* scalars.
 // SIM: phys_step (gated by SCENE_HOOK_PHYSICS) queries contact pairs; dt reserved.
 // Level dirty → PhysLevelRunner.on_rebuild → phys_rebuild (hybrid_demo LevelRunner).
 // Replaceable seam: PhysicsBackend (TilePhysics stock). Nav uses phys_try_move_circle.
@@ -14,6 +16,9 @@ import jog_engine.engine.collision
 
 val PHYS_WALL_ID_BASE: i64 = 1000
 val PHYS_DEFAULT_TILE: f64 = 1.0
+val PHYS_MESH_Z0: f64 = 0.0
+val PHYS_MESH_Z1: f64 = 1.0
+val PHYS_CAPSULE_HEIGHT: f64 = 1.0
 
 // Package state — tile size in world units; collision grid mirrors the map.
 var phys_tile: f64 = 1.0
@@ -21,10 +26,12 @@ var phys_ready: i64 = 0
 var phys_map_w: i64 = 0
 var phys_map_h: i64 = 0
 var phys_wall_bodies: i64 = 0
+var phys_mesh_tris: i64 = 0
 var phys_rebuild_count: i64 = 0
 var phys_step_count: i64 = 0
 var phys_resolve_hits: i64 = 0
 var phys_contact_pairs: i64 = 0
+var phys_use_mesh: i64 = 1
 
 // Last try_move outputs (scalar — callers read after phys_try_move_*).
 var phys_out_x: f64 = 0.0
@@ -62,12 +69,29 @@ fn phys_init(tile_size: f64, map_w: i64, map_h: i64): i64 {
         return 0
     }
     phys_wall_bodies = 0
+    phys_mesh_tris = 0
     phys_rebuild_count = 0
     phys_step_count = 0
     phys_resolve_hits = 0
     phys_contact_pairs = 0
     phys_ready = 1
     return 1
+}
+
+fn phys_set_mesh(enabled: i64) {
+    if (enabled != 0) {
+        phys_use_mesh = 1
+    } else {
+        phys_use_mesh = 0
+    }
+}
+
+fn phys_mesh_enabled(): i64 {
+    return phys_use_mesh
+}
+
+fn phys_mesh_tri_count(): i64 {
+    return phys_mesh_tris
 }
 
 fn phys_ok(): i64 {
@@ -187,6 +211,17 @@ fn phys_try_move_aabb(s: *Scene, x: f64, y: f64, w: f64, h: f64, dx: f64, dy: f6
 }
 
 fn phys_try_move_circle(s: *Scene, x: f64, y: f64, r: f64, dx: f64, dy: f64): i64 {
+    // Option 2: capsule vs static wall mesh when BVH is ready.
+    if (phys_use_mesh != 0 && cm_ok() != 0 && cm_tri_count() > 0) {
+        val hit = cm_try_move_xy(x, y, PHYS_CAPSULE_HEIGHT, r, dx, dy)
+        phys_out_x = cm_out_pos_x()
+        phys_out_y = cm_out_pos_y()
+        phys_out_hit = hit
+        if (hit != 0) {
+            phys_resolve_hits = phys_resolve_hits + 1
+        }
+        return hit
+    }
     val hit = phys_try_move_aabb(s, x - r, y - r, r * 1.0 * 2.0, r * 1.0 * 2.0, dx, dy)
     // try_move_aabb wrote box origin; restore circle center for callers.
     phys_out_x = phys_out_x + r
@@ -211,7 +246,9 @@ fn phys_rebuild(s: *Scene): i64 {
         }
     }
     coll_grid_clear()
+    cm_clear()
     phys_wall_bodies = 0
+    phys_mesh_tris = 0
     val w = s.map_w_get()
     val h = s.map_h_get()
     var ty: i64 = 0
@@ -225,10 +262,24 @@ fn phys_rebuild(s: *Scene): i64 {
                 if (coll_grid_insert_aabb(id, wx, wy, phys_tile, phys_tile) != 0) {
                     phys_wall_bodies = phys_wall_bodies + 1
                 }
+                // Same unit-cube topology as wall_mesh (z-up, tile = 1 world unit).
+                val x0 = wx
+                val y0 = wy
+                val x1 = wx + phys_tile
+                val y1 = wy + phys_tile
+                if (cm_add_box(x0, y0, PHYS_MESH_Z0, x1, y1, PHYS_MESH_Z1) == 0) {
+                    return 0
+                }
             }
             tx = tx + 1
         }
         ty = ty + 1
+    }
+    if (cm_tri_count() > 0) {
+        if (cm_build_bvh() == 0) {
+            return 0
+        }
+        phys_mesh_tris = cm_tri_count()
     }
     phys_rebuild_count = phys_rebuild_count + 1
     return 1
