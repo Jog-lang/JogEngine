@@ -23,7 +23,7 @@ JogEngine/
   examples/dust2_fps/     # OBJ soft-mesh FPS (WASD + jump)
   examples/tilemap2d/     # Phase 2 tiles+sprites+UI
   examples/raycaster-emscripten/
-  scripts/                # pack-deps, pack-assets.py (JPK1), assemble-dist.sh, SDL3 helpers
+  scripts/                # cook-obj/png (S6), pack-assets.py (JPK1), pack-deps, assemble-dist, SDL3 helpers
   dist/                   # optional ship layout (gitignored); scripts/assemble-dist.sh
   prefix/                 # local SDL3 3.4.18 (gitignored); symlink sibling JogSDL/prefix OK
 ```
@@ -99,7 +99,7 @@ cd examples/hybrid_demo
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 ```
 
-Tile/cube level host via scene + bus + level + physics + action-map WASD nav + mouse look + PresentBackend (CPU DDA 3D / top-down 2D, Vulkan-shaped stub) + M map click-edit. Offline: `engine.fs` roots, multi-handle `engine.assets` registry, JPK1 pack (`content.jpk`; cook with `scripts/pack-assets.py`, ship folder via `scripts/assemble-dist.sh`), `engine.input` action map, `engine.audio` clip table / `AudioBackend`, `engine.persist` blobs, `engine.render2d` soft-FB UI kit, `engine.hybrid` PhaseQueue register. Not Dust2. See [`docs/hybrid-systems.md`](docs/hybrid-systems.md).
+Tile/cube level host via scene + bus + level + physics + action-map WASD nav + mouse look + PresentBackend (CPU DDA 3D / top-down 2D, Vulkan-shaped stub) + M map click-edit. Offline: `engine.fs` roots, multi-handle `engine.assets` registry, JPK1 pack (`content.jpk`; cook with `scripts/pack-assets.py`, ship folder via `scripts/assemble-dist.sh`), OBJ/PNG cook (`scripts/cook-obj.py` / `scripts/cook-png.py`; prove `scripts/prove-cook.sh`), `engine.input` action map, `engine.audio` clip table / `AudioBackend`, `engine.persist` blobs, `engine.render2d` soft-FB UI kit, `engine.hybrid` PhaseQueue register. Not Dust2. See [`docs/hybrid-systems.md`](docs/hybrid-systems.md).
 
 
 ## Library check

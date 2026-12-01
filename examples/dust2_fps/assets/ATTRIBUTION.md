@@ -10,6 +10,6 @@
 
 ### Cook notes (JogEngine)
 
-Host cook (Fedora): triangulated OBJ with parallel `v`/`vt`/`vn` and `f i/i/i`; Y-up → engine Z-up (`(x,y,z) → (x,z,y)`); uniform scale `0.5`; recenter into the positive octant (engine milli SoA). Source `vt` ignored — atlas UVs from face-normal dominant axis into 4 flat-color quadrants (see `tools/gen_atlas.py`). Sync load only for now; dynamic mesh streaming deferred.
+Host cook (Fedora): repo `scripts/cook-obj.py` (dust2 wrapper `tools/cook_obj.py`) — triangulated OBJ with parallel `v`/`vt`/`vn` and `f i/i/i`; Y-up → engine Z-up (`(x,y,z) → (x,z,y)`); uniform scale `0.5`; recenter into the positive octant (engine milli SoA). Source `vt` ignored — atlas UVs from face-normal dominant axis into 4 flat-color quadrants (see `tools/gen_atlas.py`). Optional `--meshbin` for GPU interleaved blob. Sync load only for now; dynamic mesh streaming deferred.
 
 License text: https://creativecommons.org/licenses/by/4.0/

@@ -8,7 +8,7 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) via `engine.hybrid` register |
 | Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs + action map + audio clips + persist blobs + soft-FB UI kit + hybrid register |
-| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad; S6 cook |
+| Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
 
@@ -34,6 +34,8 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Offline S5:** Package register bundle on `engine.hybrid` (Bevy Plugin analogue for PhaseQueue). `hybrid_bind(scene, world, player)` + `hybrid_bind_hooks(scene)` + `hybrid_register()` wires `HYBRID_KIND_POLL` / `SIM` / `PRESENT` into the PhaseQueue in one call. Stock `HybridRunner` / `HybridBusRunner` (or free `hybrid_poll` / `hybrid_sim` / `hybrid_present` + `hybrid_bus_on_event`) run the hybrid stack; demos may wrap for smoke counters / bus injects. SystemRunner is still passed to `app_frame` each tick (PhaseQueue stores kind+ud only). `hybrid_demo` uses the register path.
 
+**Offline S6:** Headless asset cook pipeline (OBJ/PNG → engine formats). Repo tools: `scripts/cook-obj.py` (Wavefront → cooked triangulated OBJ + optional GPU `meshbin`) and `scripts/cook-png.py` (PNG → P6 PPM and/or `ARGB` blob). Outputs land under each demo’s **content root** (JOG-268 — never into `engine/`). Deterministic byte output; prove with `scripts/prove-cook.sh` on `scripts/fixtures/cook/`. Consumption: hybrid loads cooked PPM via `assets_load_ppm` / `fs`+JPK (`content/checker.ppm`); dust2 loads cooked OBJ via `mesh_load_obj` and `meshbin` via `r3d_gpu_upload_meshbin` (`examples/dust2_fps/assets/`). Pack cooked trees with `scripts/pack-assets.py`. Dust2’s `tools/cook_obj.py` is a thin wrapper over `scripts/cook-obj.py`.
+
 ---
 
 ## Package roles
@@ -41,7 +43,7 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 | Package | Owns | Does not own |
 |---|---|---|
 | **fs** | Content/user roots; open/write/exists helpers | Registry handles, save schema |
-| **assets** | Multi-handle registry + JPK1 pack mount/read + tex/mesh helpers | Demo content layout; zip/PCK |
+| **assets** | Multi-handle registry + JPK1 pack mount/read + tex/mesh helpers | Demo content layout; cook tools (`scripts/cook-*`); zip/PCK |
 | **platform_sdl** | Stock `SdlPlatform` + `SdlShell` soft present / mouse lock | Bus handlers, map content, PresentBackend draw |
 | **scene** | Tile grid, cube SoA, optional `World*`, generation, hook bits, JLV1 blob + reset | Event ring, dirty API, collision bake, camera, fb draw |
 | **bus** | Frame ring + phase dispatch (`EventBus` / `BusRunner`) | SDL poll (stock: `platform_sdl`) |

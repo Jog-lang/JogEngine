@@ -46,12 +46,18 @@ See [`assets/ATTRIBUTION.md`](assets/ATTRIBUTION.md).
 - `atlas.ppm` — 64×64 albedo
 - `mesh.vert.spv` / `mesh.frag.spv` — Vulkan SPIR-V (from `engine/render3d/shaders`)
 
-Rebuild cook / atlas / meshbin:
+Rebuild cook / atlas / meshbin (repo S6 tools; demo owns `assets/`):
 
 ```bash
-python3 tools/cook_obj.py /path/to/de_dust2.obj assets/de_dust2.obj
+# Preferred (repo scripts — same as tools/cook_obj.py wrapper):
+python3 ../../scripts/cook-obj.py /path/to/de_dust2.obj -o assets/de_dust2.obj \
+  --dust2 --meshbin assets/de_dust2.meshbin
+# or dust2 wrapper (defaults: --scale 0.5 --atlas-uv):
+python3 tools/cook_obj.py /path/to/de_dust2.obj assets/de_dust2.obj \
+  --meshbin assets/de_dust2.meshbin
 python3 tools/gen_atlas.py --out assets/atlas.ppm
-# meshbin: see tools/cook notes in cook_obj.py (--meshbin if present)
+# PNG → PPM/ARGB (hybrid-style content root):
+# python3 ../../scripts/cook-png.py art.png -o assets/atlas.ppm
 ```
 
 ## Notes
