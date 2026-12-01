@@ -1,0 +1,325 @@
+// Offline Later L1 — Prefab / instantiate props (PackedScene-style without Nodes).
+// Package: engine.scene (same folder as scene.jog).
+//
+// JPF1 blob: relative cube props only (no tiles). Instantiate appends into a live
+// Scene cube SoA at an origin offset; optional World entities get Transform3 slots
+// with the same entity-id / generation pattern as engine.world.
+// Local prop indices in the blob are stable; world ids are stable across destroy+
+// re-instantiate when the same free slots remain (first-free world_create).
+// Demos own prefab content bytes (JOG-268). Reuses JLV1 milli + cube record layout.
+
+import std.bytes
+import jog_engine.engine.world
+
+// "JPF1"
+val PREFAB_MAGIC0: i64 = 74
+val PREFAB_MAGIC1: i64 = 80
+val PREFAB_MAGIC2: i64 = 70
+val PREFAB_MAGIC3: i64 = 49
+val PREFAB_VERSION: i64 = 1
+val PREFAB_HEADER: i64 = 16
+val PREFAB_PROP_BYTES: i64 = 32
+val PREFAB_FLAG_NONE: i64 = 0
+
+// Sidecar for the last instantiate (cube range + entity ids).
+val PREFAB_INST_ENT_CAP: i64 = 64
+
+object PrefabInst {
+    cube0: i64
+    cubes: i64
+    ent0: i64
+    ents: i64
+    ent_ids: *byte
+}
+
+fn prefab_inst_ensure(): i64 {
+    if (PrefabInst.ent_ids == null) {
+        PrefabInst.ent_ids = alloc(PREFAB_INST_ENT_CAP * 8)
+        if (PrefabInst.ent_ids == null) {
+            return 0
+        }
+    }
+    return 1
+}
+
+fn prefab_inst_reset() {
+    PrefabInst.cube0 = 0 - 1
+    PrefabInst.cubes = 0
+    PrefabInst.ent0 = 0 - 1
+    PrefabInst.ents = 0
+}
+
+fn prefab_last_cube0(): i64 {
+    return PrefabInst.cube0
+}
+
+fn prefab_last_cubes(): i64 {
+    return PrefabInst.cubes
+}
+
+fn prefab_last_ent0(): i64 {
+    return PrefabInst.ent0
+}
+
+fn prefab_last_ents(): i64 {
+    return PrefabInst.ents
+}
+
+fn prefab_last_entity(i: i64): i64 {
+    if (i < 0 || i >= PrefabInst.ents || PrefabInst.ent_ids == null) {
+        return 0 - 1
+    }
+    return scene_peek64(PrefabInst.ent_ids, i)
+}
+
+// Bytes for a JPF1 blob with prop_n props.
+fn prefab_blob_size(prop_n: i64): i64 {
+    if (prop_n < 0) {
+        return 0 - 1
+    }
+    return PREFAB_HEADER + prop_n * PREFAB_PROP_BYTES
+}
+
+// Write empty JPF1 header. Returns 1 on ok.
+fn prefab_write_header(dest: *byte, cap: i64, prop_n: i64, flags: i64): i64 {
+    if (dest == null || prop_n < 0) {
+        return 0
+    }
+    val need = prefab_blob_size(prop_n)
+    if (need < 0 || need > cap) {
+        return 0
+    }
+    dest[0] = PREFAB_MAGIC0
+    dest[1] = PREFAB_MAGIC1
+    dest[2] = PREFAB_MAGIC2
+    dest[3] = PREFAB_MAGIC3
+    bytes.write_u32_le(dest, 4, PREFAB_VERSION)
+    bytes.write_u32_le(dest, 8, prop_n)
+    bytes.write_u32_le(dest, 12, flags)
+    return 1
+}
+
+// Write prop i (relative x/y/z + kind). Header must already name prop_n.
+fn prefab_write_prop(dest: *byte, cap: i64, i: i64, x: f64, y: f64, z: f64, kind: i64): i64 {
+    if (dest == null || i < 0) {
+        return 0
+    }
+    val prop_n = bytes.read_u32_le(dest, 8)
+    if (i >= prop_n) {
+        return 0
+    }
+    val need = prefab_blob_size(prop_n)
+    if (need < 0 || need > cap) {
+        return 0
+    }
+    val off = PREFAB_HEADER + i * PREFAB_PROP_BYTES
+    val xm = (x * MILLI_SCALE) as i64
+    val ym = (y * MILLI_SCALE) as i64
+    val zm = (z * MILLI_SCALE) as i64
+    bytes.write_u64_le(dest, off, xm)
+    bytes.write_u64_le(dest, off + 8, ym)
+    bytes.write_u64_le(dest, off + 16, zm)
+    bytes.write_u64_le(dest, off + 24, kind)
+    return 1
+}
+
+// Capture live scene cubes as a relative prefab (origin subtracted). Returns nbytes or -1.
+fn prefab_capture(s: *Scene, ox: f64, oy: f64, oz: f64, dest: *byte, cap: i64): i64 {
+    if (scene_ok(s) == 0 || dest == null) {
+        return 0 - 1
+    }
+    val n = scene_cube_count(s)
+    if (prefab_write_header(dest, cap, n, PREFAB_FLAG_NONE) == 0) {
+        return 0 - 1
+    }
+    var i: i64 = 0
+    while (i < n) {
+        val x = scene_cube_x(s, i) - ox
+        val y = scene_cube_y(s, i) - oy
+        val z = scene_cube_z(s, i) - oz
+        val kind = scene_cube_kind(s, i)
+        if (prefab_write_prop(dest, cap, i, x, y, z, kind) == 0) {
+            return 0 - 1
+        }
+        i = i + 1
+    }
+    return prefab_blob_size(n)
+}
+
+// 1 when magic/version/size look like JPF1.
+fn prefab_valid(data: *byte, nbytes: i64): i64 {
+    if (data == null || nbytes < PREFAB_HEADER) {
+        return 0
+    }
+    if ((data[0] & 255) != PREFAB_MAGIC0) {
+        return 0
+    }
+    if ((data[1] & 255) != PREFAB_MAGIC1) {
+        return 0
+    }
+    if ((data[2] & 255) != PREFAB_MAGIC2) {
+        return 0
+    }
+    if ((data[3] & 255) != PREFAB_MAGIC3) {
+        return 0
+    }
+    val ver = bytes.read_u32_le(data, 4)
+    if (ver != PREFAB_VERSION) {
+        return 0
+    }
+    val n = bytes.read_u32_le(data, 8)
+    if (n < 0) {
+        return 0
+    }
+    val need = prefab_blob_size(n)
+    if (need < 0 || nbytes < need) {
+        return 0
+    }
+    return 1
+}
+
+fn prefab_prop_count(data: *byte, nbytes: i64): i64 {
+    if (prefab_valid(data, nbytes) == 0) {
+        return 0 - 1
+    }
+    return bytes.read_u32_le(data, 8)
+}
+
+fn prefab_prop_x(data: *byte, nbytes: i64, i: i64): f64 {
+    if (prefab_valid(data, nbytes) == 0 || i < 0) {
+        return 0.0
+    }
+    val n = bytes.read_u32_le(data, 8)
+    if (i >= n) {
+        return 0.0
+    }
+    val off = PREFAB_HEADER + i * PREFAB_PROP_BYTES
+    val xm = bytes.read_u64_le(data, off)
+    return (xm as f64) / MILLI_SCALE
+}
+
+fn prefab_prop_y(data: *byte, nbytes: i64, i: i64): f64 {
+    if (prefab_valid(data, nbytes) == 0 || i < 0) {
+        return 0.0
+    }
+    val n = bytes.read_u32_le(data, 8)
+    if (i >= n) {
+        return 0.0
+    }
+    val off = PREFAB_HEADER + i * PREFAB_PROP_BYTES
+    val ym = bytes.read_u64_le(data, off + 8)
+    return (ym as f64) / MILLI_SCALE
+}
+
+fn prefab_prop_z(data: *byte, nbytes: i64, i: i64): f64 {
+    if (prefab_valid(data, nbytes) == 0 || i < 0) {
+        return 0.0
+    }
+    val n = bytes.read_u32_le(data, 8)
+    if (i >= n) {
+        return 0.0
+    }
+    val off = PREFAB_HEADER + i * PREFAB_PROP_BYTES
+    val zm = bytes.read_u64_le(data, off + 16)
+    return (zm as f64) / MILLI_SCALE
+}
+
+fn prefab_prop_kind(data: *byte, nbytes: i64, i: i64): i64 {
+    if (prefab_valid(data, nbytes) == 0 || i < 0) {
+        return 0
+    }
+    val n = bytes.read_u32_le(data, 8)
+    if (i >= n) {
+        return 0
+    }
+    val off = PREFAB_HEADER + i * PREFAB_PROP_BYTES
+    return bytes.read_u64_le(data, off + 24)
+}
+
+// Append prefab props into scene at origin. Returns cubes added, or -1.
+fn prefab_instantiate(s: *Scene, data: *byte, nbytes: i64, ox: f64, oy: f64, oz: f64): i64 {
+    prefab_inst_reset()
+    if (scene_ok(s) == 0 || prefab_valid(data, nbytes) == 0) {
+        return 0 - 1
+    }
+    val n = bytes.read_u32_le(data, 8)
+    if (n == 0) {
+        PrefabInst.cube0 = scene_cube_count(s)
+        PrefabInst.cubes = 0
+        return 0
+    }
+    if (scene_cube_count(s) + n > scene_cube_cap(s)) {
+        return 0 - 1
+    }
+    val cube0 = scene_cube_count(s)
+    var i: i64 = 0
+    while (i < n) {
+        val x = prefab_prop_x(data, nbytes, i) + ox
+        val y = prefab_prop_y(data, nbytes, i) + oy
+        val z = prefab_prop_z(data, nbytes, i) + oz
+        val kind = prefab_prop_kind(data, nbytes, i)
+        if (scene_add_cube(s, x, y, z, kind) < 0) {
+            return 0 - 1
+        }
+        i = i + 1
+    }
+    PrefabInst.cube0 = cube0
+    PrefabInst.cubes = n
+    return n
+}
+
+// Instantiate into scene + create World entities (Transform3). Returns first entity id, or -1.
+// Entity ids recorded in PrefabInst (local prop index → world id).
+fn prefab_instantiate_world(s: *Scene, w: *World, data: *byte, nbytes: i64, ox: f64, oy: f64, oz: f64): i64 {
+    prefab_inst_reset()
+    if (w == null || prefab_inst_ensure() == 0) {
+        return 0 - 1
+    }
+    val added = prefab_instantiate(s, data, nbytes, ox, oy, oz)
+    if (added < 0) {
+        return 0 - 1
+    }
+    if (added == 0) {
+        return 0 - 1
+    }
+    if (added > PREFAB_INST_ENT_CAP) {
+        return 0 - 1
+    }
+    var first: i64 = 0 - 1
+    var i: i64 = 0
+    while (i < added) {
+        val id = world_create(w)
+        if (id < 0) {
+            return 0 - 1
+        }
+        val x = scene_cube_x(s, PrefabInst.cube0 + i)
+        val y = scene_cube_y(s, PrefabInst.cube0 + i)
+        val z = scene_cube_z(s, PrefabInst.cube0 + i)
+        world_set_transform3(w, id, x, y, z, 0.0, 0.0)
+        scene_poke64(PrefabInst.ent_ids, i, id)
+        if (first < 0) {
+            first = id
+        }
+        i = i + 1
+    }
+    PrefabInst.ent0 = first
+    PrefabInst.ents = added
+    return first
+}
+
+// Destroy World entities recorded by the last prefab_instantiate_world.
+fn prefab_destroy_last_entities(w: *World) {
+    if (w == null || PrefabInst.ent_ids == null) {
+        PrefabInst.ent0 = 0 - 1
+        PrefabInst.ents = 0
+        return
+    }
+    var i: i64 = 0
+    while (i < PrefabInst.ents) {
+        val id = scene_peek64(PrefabInst.ent_ids, i)
+        world_destroy(w, id)
+        i = i + 1
+    }
+    PrefabInst.ent0 = 0 - 1
+    PrefabInst.ents = 0
+}

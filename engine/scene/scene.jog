@@ -12,7 +12,8 @@
 // engine.level → each frame scene_events_* / scene_*_step gates + sibling procs.
 // Invariants: tiles OOB reads as WALL (solid); gen bumps on any mutate; scalar/SoA
 // only on the hot path (no struct returns). Offline M3/S3: JLV1 blob save/load +
-// scene_reset / scene_load_blob (phys rebuild via level_rebuild). JOG-253…259 leave hooks.
+// scene_reset / scene_load_blob (phys rebuild via level_rebuild). Offline L1: JPF1
+// prefab props (prefab.jog) instantiate into cube SoA / World. JOG-253…259 leave hooks.
 
 import std.bytes
 
