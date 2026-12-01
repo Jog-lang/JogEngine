@@ -1,8 +1,8 @@
 // Hybrid demo: scene + bus + level + physics + WASD + mouse look + PresentBackend + M map (JOG-252…261).
 // Proof shell for the hybrid 2D/3D stack (not Dust2). Wires replaceable seams with stock impls.
-// Offline M1–M6/S3 + M5 + S1 + S2 + S4 + S5: fs roots, SDL shell, assets/JPK, JLV1 blobs, action map,
-// audio clips, persist settings/save blobs, soft-FB UI kit, hybrid_register PhaseQueue bundle.
-// Demo still owns map/prop content + key binds + save schema + UI labels (JOG-268) via seed.jog / content/.
+// Offline M1–M6/S3 + M5 + S1–S6 + L1: fs roots, SDL shell, assets/JPK, JLV1 blobs, action map,
+// audio clips, persist, soft-FB UI kit, hybrid_register, cook, JPF1 prefab instantiate.
+// Demo still owns map/prop/prefab content + key binds + save schema + UI labels (JOG-268).
 //
 // Frame (via engine.app PhaseQueue + engine.hybrid):
 //   POLL  — SdlPlatform → bus_push_*; INPUT (KEY→input+nav/mapui poll, MOVE→look, MOUSE→click)
@@ -117,6 +117,112 @@ fn smoke_fs_roots(): i64 {
     var head: [32]u8
     val cn = fs_open_content(c"jog.mod" as *byte, head[..].ptr, 32)
     if (cn < 1) {
+        return 0
+    }
+    return 1
+}
+
+// Prove L1: build JPF1 prefab → user-root round-trip → instantiate N + World ents;
+// destroy + re-instantiate keeps the same entity ids (first-free slots).
+fn smoke_prefab(s: *Scene, w: *World): i64 {
+    if (scene_ok(s) == 0 || w == null) {
+        return 0
+    }
+    var blob: [256]u8
+    val bn = hybrid_prefab_pair_blob(blob[..].ptr, 256)
+    if (bn < 1) {
+        return 0
+    }
+    if (prefab_valid(blob[..].ptr, bn) == 0) {
+        return 0
+    }
+    if (prefab_prop_count(blob[..].ptr, bn) != HYBRID_PREFAB_PROPS) {
+        return 0
+    }
+    if (fs_write_user(c"smoke-l1.jpf" as *byte, blob[..].ptr, bn) == 0) {
+        return 0
+    }
+    var loaded: [256]u8
+    val ln = fs_open_user(c"smoke-l1.jpf" as *byte, loaded[..].ptr, 256)
+    if (ln != bn) {
+        return 0
+    }
+    if (prefab_valid(loaded[..].ptr, ln) == 0) {
+        return 0
+    }
+    val cubes_before = scene_cube_count(s)
+    val live_before = world_live_count(w)
+    // Scene-only spawn at origin offset.
+    val added = prefab_instantiate(s, loaded[..].ptr, ln, 2.0, 0.0, 6.0)
+    if (added != HYBRID_PREFAB_PROPS) {
+        return 0
+    }
+    if (scene_cube_count(s) != cubes_before + HYBRID_PREFAB_PROPS) {
+        return 0
+    }
+    if (prefab_last_cube0() != cubes_before || prefab_last_cubes() != HYBRID_PREFAB_PROPS) {
+        return 0
+    }
+    val cx0 = scene_cube_x(s, cubes_before)
+    val cz0 = scene_cube_z(s, cubes_before)
+    if (cx0 < 1.999 || cx0 > 2.001) {
+        return 0
+    }
+    if (cz0 < 5.999 || cz0 > 6.001) {
+        return 0
+    }
+    val cx1 = scene_cube_x(s, cubes_before + 1)
+    if (cx1 < 2.999 || cx1 > 3.001) {
+        return 0
+    }
+    // World entities: instantiate a second copy; record ids; destroy; re-spawn same ids.
+    val ent0 = prefab_instantiate_world(s, w, loaded[..].ptr, ln, 4.0, 0.0, 6.0)
+    if (ent0 < 0) {
+        return 0
+    }
+    if (prefab_last_ents() != HYBRID_PREFAB_PROPS) {
+        return 0
+    }
+    val id0 = prefab_last_entity(0)
+    val id1 = prefab_last_entity(1)
+    if (id0 < 0 || id1 < 0 || id0 == id1) {
+        return 0
+    }
+    if (world_alive(w, id0) == 0 || world_alive(w, id1) == 0) {
+        return 0
+    }
+    val wx = world_get_transform3_x(w, id0)
+    if (wx < 3.999 || wx > 4.001) {
+        return 0
+    }
+    val gen0 = world_generation(w, id0)
+    val gen1 = world_generation(w, id1)
+    prefab_destroy_last_entities(w)
+    if (world_alive(w, id0) != 0 || world_alive(w, id1) != 0) {
+        return 0
+    }
+    if (world_live_count(w) != live_before) {
+        return 0
+    }
+    val ent0b = prefab_instantiate_world(s, w, loaded[..].ptr, ln, 4.0, 0.0, 6.0)
+    if (ent0b != id0) {
+        return 0
+    }
+    if (prefab_last_entity(0) != id0 || prefab_last_entity(1) != id1) {
+        return 0
+    }
+    // Generation bumped on destroy; alive again after re-create.
+    if (world_generation(w, id0) <= gen0) {
+        return 0
+    }
+    if (world_generation(w, id1) <= gen1) {
+        return 0
+    }
+    if (world_alive(w, id0) == 0 || world_alive(w, id1) == 0) {
+        return 0
+    }
+    // Baseline cubes + one scene-only instance + two world instances.
+    if (scene_cube_count(s) != cubes_before + HYBRID_PREFAB_PROPS * 3) {
         return 0
     }
     return 1
@@ -877,6 +983,10 @@ fn main() {
         if (smoke_level_blob(&scene) == 0) {
             panic("hybrid_demo level blob save/load failed\n")
         }
+        // L1 prefab instantiate (adds cubes + World ents; ids stable across destroy).
+        if (smoke_prefab(&scene, &world) == 0) {
+            panic("hybrid_demo prefab instantiate failed\n")
+        }
         // Re-pose after resolve smoke (which may leave phys_out dirty).
         nav_set_pose(1.5, 2.5, 0.0 - 1.0, 0.0)
         look_apply_default_pitch()
@@ -980,7 +1090,8 @@ fn main() {
         if (phys_ok() == 0) {
             panic("hybrid_demo phys not ready\n")
         }
-        if (scene_cube_count(&scene) != 3) {
+        // Seed 3 + L1 prefab smoke (1 scene-only + 2 world instantiations of 2 props).
+        if (scene_cube_count(&scene) != 3 + HYBRID_PREFAB_PROPS * 3) {
             panic("hybrid_demo cube count mismatch\n")
         }
         if (scene_world(&scene) == null) {

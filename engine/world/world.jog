@@ -119,6 +119,20 @@ fn world_destroy(w: *World, id: i64) {
     w.live = w.live - 1
 }
 
+// Destroy every live entity (bump gens). Slots stay allocated for stable re-create.
+fn world_clear(w: *World) {
+    if (w == null) {
+        return
+    }
+    var i: i64 = 0
+    while (i < w.cap) {
+        if (world_peek64(w.alive, i) != 0) {
+            world_destroy(w, i)
+        }
+        i = i + 1
+    }
+}
+
 fn world_alive(w: *World, id: i64): i64 {
     if (id < 0 || id >= w.cap) {
         return 0
@@ -193,4 +207,18 @@ fn world_get_transform3_z(w: *World, id: i64): f64 {
         return 0.0
     }
     return world_peekf(w.t3_z, id)
+}
+
+fn world_get_transform3_yaw(w: *World, id: i64): f64 {
+    if (world_alive(w, id) == 0) {
+        return 0.0
+    }
+    return world_peekf(w.t3_yaw, id)
+}
+
+fn world_get_transform3_pitch(w: *World, id: i64): f64 {
+    if (world_alive(w, id) == 0) {
+        return 0.0
+    }
+    return world_peekf(w.t3_pitch, id)
 }

@@ -7,7 +7,7 @@ How the post–hybrid-stack packages interact in JogEngine `main`, as proven by 
 | Packages | `engine.scene`, `bus`, `level`, `physics`, `input`, `nav`, `look`, `graphics`, `mapui`, `hybrid`, `audio`, `persist`, `render2d` UI kit, plus `fs` / `platform_sdl` / `assets` |
 | Proof demo | `examples/hybrid_demo` (`JOGENGINE_HYBRID_SMOKE=1`) |
 | Frame runner | `engine.app` + `engine.core` PhaseQueue (`POLL` / `SIM` / `PRESENT`) via `engine.hybrid` register |
-| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs + action map + audio clips + persist blobs + soft-FB UI kit + hybrid register |
+| Offline shell | `engine.fs` + `platform_sdl` + `assets` registry + JPK1 pack + JLV1 level blobs + JPF1 prefabs + action map + audio clips + persist blobs + soft-FB UI kit + hybrid register |
 | Not covered | Dust2 / GPU mesh PresentBackend (`engine.render3d` GPU path); full ECS; gamepad |
 
 Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct returns). Package-owned mutable state uses Jog `object` singletons (`Look`, `Nav`, `MapUi`, `Gfx`, `R3dCam`, `Mesh`, `AssetReq`, `Assets`, `Pack`, `Fs`, `Plat`) with `*_` free fns as the exportable API. Prefer `object` for multi-field package state; tip also allows `var g: Struct` after JOG-267 / Compiler #82.
@@ -36,6 +36,8 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 
 **Offline S6:** Headless asset cook pipeline (OBJ/PNG → engine formats). Repo tools: `scripts/cook-obj.py` (Wavefront → cooked triangulated OBJ + optional GPU `meshbin`) and `scripts/cook-png.py` (PNG → P6 PPM and/or `ARGB` blob). Outputs land under each demo’s **content root** (JOG-268 — never into `engine/`). Deterministic byte output; prove with `scripts/prove-cook.sh` on `scripts/fixtures/cook/`. Consumption: hybrid loads cooked PPM via `assets_load_ppm` / `fs`+JPK (`content/checker.ppm`); dust2 loads cooked OBJ via `mesh_load_obj` and `meshbin` via `r3d_gpu_upload_meshbin` (`examples/dust2_fps/assets/`). Pack cooked trees with `scripts/pack-assets.py`. Dust2’s `tools/cook_obj.py` is a thin wrapper over `scripts/cook-obj.py`.
 
+**Offline L1:** Prefab / instantiate props (**JPF1**). PackedScene-style nesting without Node trees: relative cube-prop blob (same milli + `x/y/z/kind` record as JLV1 cubes) + instantiate into a live `Scene` at an origin offset; optional `World` entities (`world_create` + `Transform3`). APIs in `engine.scene` (`prefab.jog`): `prefab_write_header` / `prefab_write_prop` / `prefab_capture` / `prefab_valid` / `prefab_instantiate` / `prefab_instantiate_world` / `prefab_destroy_last_entities` + last-instance getters. Local prop indices are stable in the blob; world entity ids are stable across destroy + re-instantiate when the same free slots remain (`world_clear` available for full reset). `hybrid_demo` owns a two-prop pair (`hybrid_prefab_pair_blob`) and smoke round-trips `smoke-l1.jpf` under the user root. No L2–L4 in this slice.
+
 ---
 
 ## Package roles
@@ -45,7 +47,7 @@ Import as `jog_engine.engine.<pkg>`. Hot paths stay scalar / SoA (no struct retu
 | **fs** | Content/user roots; open/write/exists helpers | Registry handles, save schema |
 | **assets** | Multi-handle registry + JPK1 pack mount/read + tex/mesh helpers | Demo content layout; cook tools (`scripts/cook-*`); zip/PCK |
 | **platform_sdl** | Stock `SdlPlatform` + `SdlShell` soft present / mouse lock | Bus handlers, map content, PresentBackend draw |
-| **scene** | Tile grid, cube SoA, optional `World*`, generation, hook bits, JLV1 blob + reset | Event ring, dirty API, collision bake, camera, fb draw |
+| **scene** | Tile grid, cube SoA, optional `World*`, generation, hook bits, JLV1 blob + reset, JPF1 prefab instantiate | Event ring, dirty API, collision bake, camera, fb draw |
 | **bus** | Frame ring + phase dispatch (`EventBus` / `BusRunner`) | SDL poll (stock: `platform_sdl`) |
 | **level** | Mutate/query walls, dirty + applied gen, seed/load, JLV1 file save/load | Tile storage (`scene`), bodies (`physics`), demo maps |
 | **physics** | Tile AABB/circle resolve, wall grid bake (`PhysicsBackend`) | Player intent (nav), editor clicks (mapui) |

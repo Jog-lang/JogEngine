@@ -1,10 +1,12 @@
 // hybrid_demo content — arena layout + prop cubes (not engine sample content).
 // Uses generic level_seed_room / level_create_wall / level_fill_rect + scene_add_cube.
+// Offline L1: demo-owned JPF1 prefab pair bytes (JOG-268).
 
 import jog_engine.engine.scene
 import jog_engine.engine.level
 
 val HYBRID_CUBE_KIND_PROP: i64 = 1
+val HYBRID_PREFAB_PROPS: i64 = 2
 
 // Bordered room + two pillars + niche wall segment (smoke expects these cells).
 fn hybrid_seed_map(s: *Scene): i64 {
@@ -46,4 +48,18 @@ fn hybrid_seed_scene(s: *Scene): i64 {
         return 0
     }
     return 1
+}
+
+// Demo-owned two-prop prefab (relative pair). Returns nbytes or -1.
+fn hybrid_prefab_pair_blob(dest: *byte, cap: i64): i64 {
+    if (prefab_write_header(dest, cap, HYBRID_PREFAB_PROPS, PREFAB_FLAG_NONE) == 0) {
+        return 0 - 1
+    }
+    if (prefab_write_prop(dest, cap, 0, 0.0, 0.5, 0.0, HYBRID_CUBE_KIND_PROP) == 0) {
+        return 0 - 1
+    }
+    if (prefab_write_prop(dest, cap, 1, 1.0, 0.5, 0.0, HYBRID_CUBE_KIND_PROP) == 0) {
+        return 0 - 1
+    }
+    return prefab_blob_size(HYBRID_PREFAB_PROPS)
 }
