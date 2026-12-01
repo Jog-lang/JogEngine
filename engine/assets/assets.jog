@@ -5,6 +5,11 @@
 // Handles are slot indices with generation (world-style). Sync loads resolve
 // under the mounted JPK pack when present, else engine.fs content root.
 // Legacy assets_request_ppm keeps a one-in-flight async path for streaming smoke.
+//
+// Offline Later L2 (debug): content-stamp hot-reload for live RAW/PPM handles.
+// assets_debug_hot_reload(1) + assets_hot_reload_poll scans loose content under
+// the content root; assets_debug_bump_mtime simulates a stamp change. Reload
+// keeps the handle, bumps gen, and cancels in-flight IO when the path matches.
 
 import std.bytes
 import jog_engine.engine.jobs
@@ -37,7 +42,7 @@ object AssetReq {
     nbytes: i64
 }
 
-// Multi-handle registry SoA (JOG offline M2).
+// Multi-handle registry SoA (JOG offline M2 + L2 stamps).
 object Assets {
     ready: i64
     cap: i64
@@ -51,6 +56,10 @@ object Assets {
     data: *byte
     // Path store: ASSET_PATH_STORE bytes per slot (NUL cstr).
     paths: *byte
+    // Content stamp per slot (loose-file fingerprint; debug hot-reload).
+    mtime: *byte
+    // Nonzero → assets_hot_reload_poll may reload changed live handles.
+    hot_reload: i64
     // Scratch for content reads / decode.
     scratch: *byte
     scratch_cap: i64
@@ -100,17 +109,19 @@ fn assets_init(cap: i64): i64 {
     Assets.width = alloc(c * 8)
     Assets.height = alloc(c * 8)
     Assets.data = alloc(c * 8)
+    Assets.mtime = alloc(c * 8)
     Assets.paths = alloc(c * ASSET_PATH_STORE)
     Assets.scratch_cap = ASSET_RAW_CAP
     Assets.scratch = alloc(Assets.scratch_cap)
     if (Assets.status == null || Assets.gen == null || Assets.kind == null || Assets.nbytes == null) {
         return 0
     }
-    if (Assets.width == null || Assets.height == null || Assets.data == null || Assets.paths == null || Assets.scratch == null) {
+    if (Assets.width == null || Assets.height == null || Assets.data == null || Assets.mtime == null || Assets.paths == null || Assets.scratch == null) {
         return 0
     }
     Assets.cap = c
     Assets.live = 0
+    Assets.hot_reload = 0
     var i: i64 = 0
     while (i < c) {
         assets_poke64(Assets.status, i, ASSET_IDLE)
@@ -119,6 +130,7 @@ fn assets_init(cap: i64): i64 {
         assets_poke64(Assets.nbytes, i, 0)
         assets_poke64(Assets.width, i, 0)
         assets_poke64(Assets.height, i, 0)
+        assets_poke64(Assets.mtime, i, 0)
         assets_poke_ptr(Assets.data, i, null)
         Assets.paths[i * ASSET_PATH_STORE] = 0
         i = i + 1
@@ -241,6 +253,7 @@ fn assets_release(h: i64) {
     assets_poke64(Assets.nbytes, h, 0)
     assets_poke64(Assets.width, h, 0)
     assets_poke64(Assets.height, h, 0)
+    assets_poke64(Assets.mtime, h, 0)
     assets_poke_ptr(Assets.data, h, null)
     Assets.paths[h * ASSET_PATH_STORE] = 0
     val g = assets_peek64(Assets.gen, h) + 1
@@ -252,6 +265,205 @@ fn assets_release(h: i64) {
     if (Assets.live > 0) {
         Assets.live = Assets.live - 1
     }
+}
+
+fn assets_mtime_of(h: i64): i64 {
+    if (assets_alive(h) == 0) {
+        return 0
+    }
+    return assets_peek64(Assets.mtime, h)
+}
+
+fn assets_bump_gen(h: i64) {
+    if (Assets.ready == 0 || h < 0 || h >= Assets.cap) {
+        return
+    }
+    val g = assets_peek64(Assets.gen, h) + 1
+    if (g <= 0) {
+        assets_poke64(Assets.gen, h, 1)
+    } else {
+        assets_poke64(Assets.gen, h, g)
+    }
+}
+
+// Loose content fingerprint (pack is immutable — hot-reload watches fs content root).
+fn assets_content_stamp(rel: *byte): i64 {
+    if (rel == null || rel[0] == 0 || Assets.scratch == null || Assets.scratch_cap < 1) {
+        return 0 - 1
+    }
+    if (fs_ok() == 0) {
+        return 0 - 1
+    }
+    val n = fs_open_content(rel, Assets.scratch, Assets.scratch_cap)
+    if (n < 1) {
+        return 0 - 1
+    }
+    var h: i64 = n + 1
+    var i: i64 = 0
+    while (i < n) {
+        h = h * 131 + (Assets.scratch[i] & 255)
+        i = i + 1
+    }
+    return h
+}
+
+fn assets_cstr_eq(a: *byte, b: *byte): i64 {
+    if (a == null || b == null) {
+        return 0
+    }
+    var i: i64 = 0
+    while (i < ASSET_PATH_STORE) {
+        val ca = a[i] & 255
+        val cb = b[i] & 255
+        if (ca != cb) {
+            return 0
+        }
+        if (ca == 0) {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+// Debug-only gate for assets_hot_reload_poll (release leaves this at 0).
+fn assets_debug_hot_reload(on: i64) {
+    if (on != 0) {
+        Assets.hot_reload = 1
+    } else {
+        Assets.hot_reload = 0
+    }
+}
+
+fn assets_debug_hot_reload_on(): i64 {
+    return Assets.hot_reload
+}
+
+// Simulate an mtime/stamp bump so the next poll reloads without rewriting the file.
+fn assets_debug_bump_mtime(h: i64): i64 {
+    if (assets_alive(h) == 0) {
+        return 0
+    }
+    assets_poke64(Assets.mtime, h, 0)
+    return 1
+}
+
+// Cancel in-flight async PPM when its path matches (or always if path unknown).
+fn assets_cancel_if_path(rel: *byte) {
+    if (AssetReq.status != ASSET_PENDING) {
+        return
+    }
+    if (rel == null || AssetReq.path == null || assets_cstr_eq(AssetReq.path, rel) != 0) {
+        assets_cancel_pending()
+    }
+}
+
+// Reload one live RAW/PPM handle in place (same slot). Bumps gen; refreshes stamp.
+fn assets_reload(h: i64): i64 {
+    if (assets_alive(h) == 0) {
+        return 0
+    }
+    val kind = assets_peek64(Assets.kind, h)
+    val rel = assets_path_slot(h)
+    if (rel == null || rel[0] == 0) {
+        return 0
+    }
+    assets_cancel_if_path(rel)
+    if (kind == ASSET_KIND_RAW) {
+        val n = assets_read_content(rel, Assets.scratch, Assets.scratch_cap)
+        if (n < 1) {
+            return 0
+        }
+        val buf = alloc(n)
+        if (buf == null) {
+            return 0
+        }
+        var i: i64 = 0
+        while (i < n) {
+            buf[i] = Assets.scratch[i]
+            i = i + 1
+        }
+        assets_poke_ptr(Assets.data, h, buf)
+        assets_poke64(Assets.nbytes, h, n)
+        assets_poke64(Assets.width, h, 0)
+        assets_poke64(Assets.height, h, 0)
+        assets_poke64(Assets.status, h, ASSET_READY)
+        assets_bump_gen(h)
+        val st = assets_content_stamp(rel)
+        assets_poke64(Assets.mtime, h, st)
+        return 1
+    }
+    if (kind == ASSET_KIND_PPM) {
+        val raw_n = assets_read_content(rel, Assets.scratch, Assets.scratch_cap)
+        if (raw_n < 8) {
+            return 0
+        }
+        val raw = alloc(raw_n)
+        if (raw == null) {
+            return 0
+        }
+        var ri: i64 = 0
+        while (ri < raw_n) {
+            raw[ri] = Assets.scratch[ri]
+            ri = ri + 1
+        }
+        val rc = tex_decode_ppm(raw, raw_n, Assets.scratch, Assets.scratch_cap)
+        if (rc != 0) {
+            return 0
+        }
+        val pix_n = tex_w * tex_h * 4
+        if (pix_n < 1 || pix_n > Assets.scratch_cap) {
+            return 0
+        }
+        val out = alloc(pix_n)
+        if (out == null) {
+            return 0
+        }
+        var pi: i64 = 0
+        while (pi < pix_n) {
+            out[pi] = Assets.scratch[pi]
+            pi = pi + 1
+        }
+        assets_poke_ptr(Assets.data, h, out)
+        assets_poke64(Assets.nbytes, h, pix_n)
+        assets_poke64(Assets.width, h, tex_w)
+        assets_poke64(Assets.height, h, tex_h)
+        assets_poke64(Assets.status, h, ASSET_READY)
+        assets_bump_gen(h)
+        val st = assets_content_stamp(rel)
+        assets_poke64(Assets.mtime, h, st)
+        return 1
+    }
+    return 0
+}
+
+// Debug poll: reload live handles whose loose content stamp changed. Returns reload count.
+fn assets_hot_reload_poll(): i64 {
+    if (Assets.hot_reload == 0) {
+        return 0
+    }
+    var n: i64 = 0
+    if (Assets.ready != 0) {
+        var i: i64 = 0
+        while (i < Assets.cap) {
+            if (assets_peek64(Assets.status, i) != ASSET_IDLE) {
+                val kind = assets_peek64(Assets.kind, i)
+                if (kind == ASSET_KIND_RAW || kind == ASSET_KIND_PPM) {
+                    val rel = assets_path_slot(i)
+                    val now = assets_content_stamp(rel)
+                    val was = assets_peek64(Assets.mtime, i)
+                    if (now != was) {
+                        if (assets_reload(i) != 0) {
+                            n = n + 1
+                        }
+                    }
+                }
+            }
+            i = i + 1
+        }
+    }
+    n = n + mesh_hot_reload_poll()
+    return n
 }
 
 // Sync: load relative content path as raw bytes into a new handle. Returns handle or -1.
@@ -290,6 +502,7 @@ fn assets_load_raw(rel: *byte): i64 {
     assets_poke64(Assets.width, slot, 0)
     assets_poke64(Assets.height, slot, 0)
     assets_poke_ptr(Assets.data, slot, buf)
+    assets_poke64(Assets.mtime, slot, assets_content_stamp(rel))
     Assets.live = Assets.live + 1
     return slot
 }
@@ -348,6 +561,7 @@ fn assets_load_ppm(rel: *byte): i64 {
     assets_poke64(Assets.width, slot, tex_w)
     assets_poke64(Assets.height, slot, tex_h)
     assets_poke_ptr(Assets.data, slot, out)
+    assets_poke64(Assets.mtime, slot, assets_content_stamp(rel))
     Assets.live = Assets.live + 1
     return slot
 }
