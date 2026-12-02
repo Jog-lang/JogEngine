@@ -40,7 +40,9 @@ val SCENE_HOOK_GRAPHICS: i64 = 8
 struct Scene {
     map_w: i64
     map_h: i64
+    floors: i64
     tiles: *byte
+    rots: *byte
     cube_cap: i64
     cube_n: i64
     cube_x: *byte
@@ -79,7 +81,9 @@ fn scene_empty(): Scene {
     return Scene(
         map_w: 0,
         map_h: 0,
+        floors: 1,
         tiles: null,
+        rots: null,
         cube_cap: 0,
         cube_n: 0,
         cube_x: null,
@@ -96,8 +100,17 @@ fn scene_empty(): Scene {
     )
 }
 
-/** `Scene.init` alloc tiles + cube slots. @param map_w @param map_h @param cube_cap @return 1 on ok. */
+/** `Scene.init` single-floor grid + cube slots. @param map_w @param map_h @param cube_cap @return 1 on ok. */
 fn *Scene.init(map_w: i64, map_h: i64, cube_cap: i64): i64 {
+    return self.init_floors(map_w, map_h, 1, cube_cap)
+}
+
+/**
+ * `Scene.init_floors` alloc a stacked tile grid (`floors` layers of `map_w * map_h`) + cube slots.
+ * Each cell stores a kind id byte and an orientation byte (0..3, quarter turns CCW).
+ * @param map_w @param map_h @param floors layer count (>= 1) @param cube_cap @return 1 on ok.
+ */
+fn *Scene.init_floors(map_w: i64, map_h: i64, floors: i64, cube_cap: i64): i64 {
     var w = map_w
     var h = map_h
     var cap = cube_cap
@@ -110,10 +123,16 @@ fn *Scene.init(map_w: i64, map_h: i64, cube_cap: i64): i64 {
     if (cap <= 0) {
         cap = SCENE_DEFAULT_CUBE_CAP
     }
-    val cells = w * h
+    var nf = floors
+    if (nf <= 0) {
+        nf = 1
+    }
+    val cells = w * h * nf
     self.map_w = w
     self.map_h = h
+    self.floors = nf
     self.tiles = alloc(cells)
+    self.rots = alloc(cells)
     self.cube_cap = cap
     self.cube_n = 0
     self.cube_x = alloc(cap * 8)
@@ -127,12 +146,13 @@ fn *Scene.init(map_w: i64, map_h: i64, cube_cap: i64): i64 {
     self.hook_physics_ud = null
     self.hook_level_ud = null
     self.hook_graphics_ud = null
-    if (self.tiles == null || self.cube_x == null || self.cube_y == null || self.cube_z == null || self.cube_kind == null) {
+    if (self.tiles == null || self.rots == null || self.cube_x == null || self.cube_y == null || self.cube_z == null || self.cube_kind == null) {
         return 0
     }
     var i: i64 = 0
     while (i < cells) {
         self.tiles[i] = SCENE_TILE_EMPTY
+        self.rots[i] = 0
         i = i + 1
     }
     i = 0
@@ -177,6 +197,11 @@ fn *Scene.map_h_get(): i64 {
     return self.map_h
 }
 
+/** `Scene.floors_get` @return stacked floor count (avoids field name `floors`). */
+fn *Scene.floors_get(): i64 {
+    return self.floors
+}
+
 /** `Scene.bind_world` optional World for Transform3 sync. @param w. */
 fn *Scene.bind_world(w: *World) {
     self.world = w
@@ -196,24 +221,56 @@ fn *Scene.tile_index(tx: i64, ty: i64): i64 {
     return ty * self.map_w + tx
 }
 
-/** `Scene.set_tile` write tile id (low 8 bits); bumps gen. @param tx @param ty @param tid @return 1 on ok. */
-fn *Scene.set_tile(tx: i64, ty: i64, tid: i64): i64 {
+/** `Scene.cell_index` layered row-major index, or -1 when OOB. @param tx @param ty @param f floor @return idx. */
+fn *Scene.cell_index(tx: i64, ty: i64, f: i64): i64 {
+    if (f < 0 || f >= self.floors) {
+        return 0 - 1
+    }
     val idx = self.tile_index(tx, ty)
+    if (idx < 0) {
+        return idx
+    }
+    return f * self.map_w * self.map_h + idx
+}
+
+/** `Scene.set_cell` write kind id (low 8 bits) + orientation (0..3) on floor `f`; bumps gen. @return 1 on ok. */
+fn *Scene.set_cell(tx: i64, ty: i64, f: i64, tid: i64, rot: i64): i64 {
+    val idx = self.cell_index(tx, ty, f)
     if (idx < 0 || self.tiles == null) {
         return 0
     }
     self.tiles[idx] = tid & 255
+    self.rots[idx] = rot & 3
     self.bump()
     return 1
 }
 
-/** `Scene.get_tile` OOB / null tiles → WALL. @param tx @param ty @return tile id. */
-fn *Scene.get_tile(tx: i64, ty: i64): i64 {
-    val idx = self.tile_index(tx, ty)
+/** `Scene.get_cell` kind id on floor `f`; OOB → WALL (solid). @return tile id. */
+fn *Scene.get_cell(tx: i64, ty: i64, f: i64): i64 {
+    val idx = self.cell_index(tx, ty, f)
     if (idx < 0 || self.tiles == null) {
         return SCENE_TILE_WALL
     }
     return self.tiles[idx] & 255
+}
+
+/** `Scene.get_rot` orientation (0..3) on floor `f`; OOB → 0. */
+fn *Scene.get_rot(tx: i64, ty: i64, f: i64): i64 {
+    val idx = self.cell_index(tx, ty, f)
+    if (idx < 0 || self.rots == null) {
+        return 0
+    }
+    return self.rots[idx] & 3
+}
+
+/** `Scene.set_tile` write tile id on floor 0 (orientation reset); bumps gen. @param tx @param ty @param tid @return 1 on ok. */
+fn *Scene.set_tile(tx: i64, ty: i64, tid: i64): i64 {
+    return self.set_cell(tx, ty, 0, tid, 0)
+}
+
+/** `Scene.get_tile` floor 0 kind; OOB / null tiles → WALL. @param tx @param ty @return tile id. */
+fn *Scene.get_tile(tx: i64, ty: i64): i64 {
+    return self.get_cell(tx, ty, 0)
 }
 
 /** `Scene.tile_solid` @param tx @param ty @return 1 iff tile == WALL. */
@@ -229,10 +286,11 @@ fn *Scene.clear_tiles() {
     if (self.tiles == null) {
         return
     }
-    val n = self.map_w * self.map_h
+    val n = self.map_w * self.map_h * self.floors
     var i: i64 = 0
     while (i < n) {
         self.tiles[i] = SCENE_TILE_EMPTY
+        self.rots[i] = 0
         i = i + 1
     }
     self.bump()
@@ -258,6 +316,7 @@ fn *Scene.seed_room(): i64 {
                 t = SCENE_TILE_WALL
             }
             self.tiles[y * self.map_w + x] = t
+            self.rots[y * self.map_w + x] = 0
             x = x + 1
         }
         y = y + 1
@@ -432,10 +491,11 @@ fn *Scene.graphics_present(dt: f64) {
 // ---------------------------------------------------------------------------
 // Offline Must M3/S3 — JLV1 level/scene blob + reset/load host API.
 // Format (little-endian):
-//   magic "JLV1" (4) + u32 version(=1) + u32 map_w + u32 map_h + u32 cube_n
-//   + u32 flags (bit0 = has_spawn)
+//   magic "JLV1" (4) + u32 version(1 or 2) + u32 map_w + u32 map_h + u32 cube_n
+//   + u32 flags (bit0 = has_spawn; v2: bits 8..15 = floor count)
 //   + i64 spawn_x/y/dir_x/dir_y milli (MILLI_SCALE)
-//   + tile bytes (map_w * map_h)
+//   + tile bytes (map_w * map_h * floors)
+//   + v2 only: orientation bytes (same count as tiles)
 //   + cubes: each i64 x/y/z milli + i64 kind
 // Dims must match the live Scene (no resize). After load, gen bumps so
 // level_needs_rebuild trips; demos call level_rebuild → phys_rebuild.
@@ -446,7 +506,7 @@ val SCENE_BLOB_MAGIC0: i64 = 74
 val SCENE_BLOB_MAGIC1: i64 = 76
 val SCENE_BLOB_MAGIC2: i64 = 86
 val SCENE_BLOB_MAGIC3: i64 = 49
-val SCENE_BLOB_VERSION: i64 = 1
+val SCENE_BLOB_VERSION: i64 = 2
 val SCENE_BLOB_FLAG_SPAWN: i64 = 1
 val SCENE_BLOB_HEADER: i64 = 56
 
@@ -498,7 +558,7 @@ fn *Scene.blob_size(): i64 {
     if (self.ok() == 0) {
         return 0 - 1
     }
-    return SCENE_BLOB_HEADER + self.map_w * self.map_h + self.cube_n * 32
+    return SCENE_BLOB_HEADER + self.map_w * self.map_h * self.floors * 2 + self.cube_n * 32
 }
 
 /** `Scene.reset` clear tiles + cubes; keep world bind, hooks, dims. */
@@ -524,9 +584,9 @@ fn *Scene.save_blob(dest: *byte, cap: i64): i64 {
     bytes.write_u32_le(dest, 8, self.map_w)
     bytes.write_u32_le(dest, 12, self.map_h)
     bytes.write_u32_le(dest, 16, self.cube_n)
-    var flags: i64 = 0
+    var flags: i64 = self.floors << 8
     if (SceneBlob.has_spawn != 0) {
-        flags = SCENE_BLOB_FLAG_SPAWN
+        flags = flags | SCENE_BLOB_FLAG_SPAWN
     }
     bytes.write_u32_le(dest, 20, flags)
     val sx = (SceneBlob.spawn_x * MILLI_SCALE) as i64
@@ -537,13 +597,14 @@ fn *Scene.save_blob(dest: *byte, cap: i64): i64 {
     bytes.write_u64_le(dest, 32, sy)
     bytes.write_u64_le(dest, 40, sdx)
     bytes.write_u64_le(dest, 48, sdy)
-    val cells = self.map_w * self.map_h
+    val cells = self.map_w * self.map_h * self.floors
     var i: i64 = 0
     while (i < cells) {
         dest[SCENE_BLOB_HEADER + i] = self.tiles[i] & 255
+        dest[SCENE_BLOB_HEADER + cells + i] = self.rots[i] & 3
         i = i + 1
     }
-    var off = SCENE_BLOB_HEADER + cells
+    var off = SCENE_BLOB_HEADER + cells * 2
     var c: i64 = 0
     while (c < self.cube_n) {
         val xm = (self.cube_x_of(c) * MILLI_SCALE) as i64
@@ -578,7 +639,7 @@ fn *Scene.load_blob(data: *byte, nbytes: i64): i64 {
         return 0
     }
     val ver = bytes.read_u32_le(data, 4)
-    if (ver != SCENE_BLOB_VERSION) {
+    if (ver != 1 && ver != SCENE_BLOB_VERSION) {
         return 0
     }
     val mw = bytes.read_u32_le(data, 8)
@@ -591,8 +652,19 @@ fn *Scene.load_blob(data: *byte, nbytes: i64): i64 {
     if (cn < 0 || cn > self.cube_cap) {
         return 0
     }
-    val cells = mw * mh
-    val need = SCENE_BLOB_HEADER + cells + cn * 32
+    var bf: i64 = 1
+    if (ver == SCENE_BLOB_VERSION) {
+        bf = (flags >> 8) & 255
+    }
+    if (bf != self.floors) {
+        return 0
+    }
+    val cells = mw * mh * bf
+    var layers: i64 = 1
+    if (ver == SCENE_BLOB_VERSION) {
+        layers = 2
+    }
+    val need = SCENE_BLOB_HEADER + cells * layers + cn * 32
     if (nbytes < need) {
         return 0
     }
@@ -600,10 +672,15 @@ fn *Scene.load_blob(data: *byte, nbytes: i64): i64 {
     var i: i64 = 0
     while (i < cells) {
         self.tiles[i] = data[SCENE_BLOB_HEADER + i] & 255
+        if (ver == SCENE_BLOB_VERSION) {
+            self.rots[i] = data[SCENE_BLOB_HEADER + cells + i] & 3
+        } else {
+            self.rots[i] = 0
+        }
         i = i + 1
     }
     self.cube_n = 0
-    var off = SCENE_BLOB_HEADER + cells
+    var off = SCENE_BLOB_HEADER + cells * layers
     var c: i64 = 0
     while (c < cn) {
         val xm = bytes.read_u64_le(data, off)

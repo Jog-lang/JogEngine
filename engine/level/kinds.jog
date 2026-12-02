@@ -1,0 +1,231 @@
+// Tile-kind registry (hybrid floors).
+// Package: engine.level — generic LevelObject catalog: every cell of a multi-floor Scene stores a
+// kind id + orientation; the registry says what that id looks like and how it collides.
+//
+// A kind is: a name, whether the cell carries a floor slab, a height profile (the top surface
+// height at each of the 4 cell corners, as a fraction of one floor height) and a render colour.
+// The same profile drives the render mesh and the collision mesh (engine.level LevelMesh), so a
+// "wall" is (1,1,1,1), a "half wall" (0.5 x4) and a "ramp" (0,1,1,0) are all just data. The engine
+// never special-cases a kind by name; games register their own set at startup.
+//
+// Corner order is CCW seen from +Z: c0=(0,0) c1=(1,0) c2=(1,1) c3=(0,1) (cell-local x,y).
+// Orientation r (0..3) turns the profile r quarter turns CCW about the cell centre.
+// Built-ins: 0 = EMPTY (no geometry), 1 = FLOOR (flat slab), 2 = WALL (full box). Games that want
+// their own full set call `TileKinds.clear()` first and register everything after it (the first
+// registered kind then lands on id 2).
+
+import std.bytes
+
+val TILE_KINDS_CAP: i64 = 16
+val TILE_KIND_NAME_LEN: i64 = 24
+val TILE_KIND_SLOTS: i64 = 8
+
+val TILE_KIND_SLOT_FLOOR: i64 = 0
+val TILE_KIND_SLOT_H0: i64 = 1
+val TILE_KIND_SLOT_ARGB: i64 = 5
+
+/** Registry of tile kinds (id → name, floor flag, corner height profile, colour). */
+object TileKinds {
+    n: i64
+    data: *byte
+    names: *byte
+}
+
+fn tile_kinds_peek(id: i64, slot: i64): i64 {
+    return bytes.read_u64_le(TileKinds.data, (id * TILE_KIND_SLOTS + slot) * 8)
+}
+
+fn tile_kinds_poke(id: i64, slot: i64, v: i64) {
+    bytes.write_u64_le(TileKinds.data, (id * TILE_KIND_SLOTS + slot) * 8, v)
+}
+
+fn tile_kinds_alloc(): i64 {
+    if (TileKinds.data != null) {
+        return 1
+    }
+    TileKinds.data = alloc(TILE_KINDS_CAP * TILE_KIND_SLOTS * 8)
+    TileKinds.names = alloc(TILE_KINDS_CAP * TILE_KIND_NAME_LEN)
+    if (TileKinds.data == null || TileKinds.names == null) {
+        return 0
+    }
+    return 1
+}
+
+/** `TileKinds.count` @return number of registered kind ids (including built-ins). */
+fn TileKinds.count(): i64 {
+    return TileKinds.n
+}
+
+/**
+ * `TileKinds.add` register a new kind with default data (no floor, flat profile, grey).
+ * Finish it with `set_floor` / `set_profile` / `set_color`.
+ * @param name C string (copied, truncated to 23 bytes) @return new id, or -1 when full.
+ */
+fn TileKinds.add(name: *byte): i64 {
+    if (tile_kinds_alloc() == 0) {
+        return 0 - 1
+    }
+    if (TileKinds.n >= TILE_KINDS_CAP) {
+        return 0 - 1
+    }
+    val id = TileKinds.n
+    var s: i64 = 0
+    while (s < TILE_KIND_SLOTS) {
+        tile_kinds_poke(id, s, 0)
+        s = s + 1
+    }
+    tile_kinds_poke(id, TILE_KIND_SLOT_ARGB, 0xFF808080)
+    var i: i64 = 0
+    var done: i64 = 0
+    while (i < TILE_KIND_NAME_LEN - 1) {
+        var c: i64 = 0
+        if (done == 0 && name != null) {
+            c = (name[i] as i64) & 255
+            if (c == 0) {
+                done = 1
+            }
+        }
+        TileKinds.names[id * TILE_KIND_NAME_LEN + i] = c
+        i = i + 1
+    }
+    TileKinds.names[id * TILE_KIND_NAME_LEN + TILE_KIND_NAME_LEN - 1] = 0
+    TileKinds.n = id + 1
+    return id
+}
+
+/** `TileKinds.clear` drop every kind and keep only EMPTY (0) and FLOOR (1). */
+fn TileKinds.clear() {
+    TileKinds.n = 0
+    val e = TileKinds.add(c"Empty")
+    TileKinds.set_color(e, 0xFF000000)
+    val f = TileKinds.add(c"Floor")
+    TileKinds.set_floor(f, 1)
+    TileKinds.set_color(f, 0xFF3A3A44)
+}
+
+/** `TileKinds.init` ensure the registry exists (EMPTY, FLOOR, WALL when still empty). */
+fn TileKinds.init() {
+    if (TileKinds.n > 0) {
+        return
+    }
+    TileKinds.clear()
+    val w = TileKinds.add(c"Wall")
+    TileKinds.set_floor(w, 1)
+    TileKinds.set_profile(w, 1.0, 1.0, 1.0, 1.0)
+    TileKinds.set_color(w, 0xFFB0B0B8)
+}
+
+/** `TileKinds.set_floor` @param id @param on 1 when the cell carries a floor slab (0 = see-through hole). */
+fn TileKinds.set_floor(id: i64, on: i64) {
+    if (id < 0 || id >= TileKinds.n) {
+        return
+    }
+    var v: i64 = 0
+    if (on != 0) {
+        v = 1
+    }
+    tile_kinds_poke(id, TILE_KIND_SLOT_FLOOR, v)
+}
+
+/**
+ * `TileKinds.set_profile` top-surface height above the slab at each corner, in floor heights
+ * (0 = flush with the slab, 1 = a full floor up). Orientation 0: c0=(0,0) c1=(1,0) c2=(1,1) c3=(0,1).
+ * @param id @param h0 @param h1 @param h2 @param h3
+ */
+fn TileKinds.set_profile(id: i64, h0: f64, h1: f64, h2: f64, h3: f64) {
+    if (id < 0 || id >= TileKinds.n) {
+        return
+    }
+    tile_kinds_poke(id, TILE_KIND_SLOT_H0, (h0 * 1000.0) as i64)
+    tile_kinds_poke(id, TILE_KIND_SLOT_H0 + 1, (h1 * 1000.0) as i64)
+    tile_kinds_poke(id, TILE_KIND_SLOT_H0 + 2, (h2 * 1000.0) as i64)
+    tile_kinds_poke(id, TILE_KIND_SLOT_H0 + 3, (h3 * 1000.0) as i64)
+}
+
+/** `TileKinds.set_color` @param id @param argb render colour (0xAARRGGBB) used by CPU renderers and map UI. */
+fn TileKinds.set_color(id: i64, argb: i64) {
+    if (id < 0 || id >= TileKinds.n) {
+        return
+    }
+    tile_kinds_poke(id, TILE_KIND_SLOT_ARGB, argb)
+}
+
+/** `TileKinds.has_floor` @return 1 when the kind carries a floor slab (unknown ids → 0). */
+fn TileKinds.has_floor(id: i64): i64 {
+    if (id < 0 || id >= TileKinds.n) {
+        return 0
+    }
+    return tile_kinds_peek(id, TILE_KIND_SLOT_FLOOR)
+}
+
+/**
+ * `TileKinds.corner_h` profile height at a cell corner after orientation, in floor heights.
+ * @param id @param rot quarter turns CCW (0..3) @param corner 0..3 @return height (0 for unknown ids).
+ */
+fn TileKinds.corner_h(id: i64, rot: i64, corner: i64): f64 {
+    if (id < 0 || id >= TileKinds.n) {
+        return 0.0
+    }
+    val k = (corner + 4 - (rot & 3)) & 3
+    return (tile_kinds_peek(id, TILE_KIND_SLOT_H0 + k) as f64) / 1000.0
+}
+
+/** `TileKinds.max_h` tallest corner of the profile (floor heights). */
+fn TileKinds.max_h(id: i64): f64 {
+    var m: f64 = 0.0
+    var k: i64 = 0
+    while (k < 4) {
+        val h = TileKinds.corner_h(id, 0, k)
+        if (h > m) {
+            m = h
+        }
+        k = k + 1
+    }
+    return m
+}
+
+/** `TileKinds.is_solid` @return 1 when any corner of the profile rises above the slab. */
+fn TileKinds.is_solid(id: i64): i64 {
+    if (TileKinds.max_h(id) > 0.0005) {
+        return 1
+    }
+    return 0
+}
+
+/** `TileKinds.is_symmetric` @return 1 when all four corners match (orientation is irrelevant). */
+fn TileKinds.is_symmetric(id: i64): i64 {
+    val h0 = TileKinds.corner_h(id, 0, 0)
+    var k: i64 = 1
+    while (k < 4) {
+        val d = TileKinds.corner_h(id, 0, k) - h0
+        if (d > 0.0005 || d < 0.0 - 0.0005) {
+            return 0
+        }
+        k = k + 1
+    }
+    return 1
+}
+
+/** `TileKinds.argb` @return render colour (0xFF000000 for unknown ids). */
+fn TileKinds.argb(id: i64): i64 {
+    if (id < 0 || id >= TileKinds.n) {
+        return 0xFF000000
+    }
+    return tile_kinds_peek(id, TILE_KIND_SLOT_ARGB)
+}
+
+/** `TileKinds.name_at` @param id @param i byte index @return name byte (0 terminates; 0 for unknown ids). */
+fn TileKinds.name_at(id: i64, i: i64): i64 {
+    if (id < 0 || id >= TileKinds.n || i < 0 || i >= TILE_KIND_NAME_LEN) {
+        return 0
+    }
+    return TileKinds.names[id * TILE_KIND_NAME_LEN + i] & 255
+}
+
+/** `TileKinds.name_ptr` @return pointer to the NUL-terminated name copy, or null for unknown ids. */
+fn TileKinds.name_ptr(id: i64): *byte {
+    if (id < 0 || id >= TileKinds.n) {
+        return null
+    }
+    return TileKinds.names + id * TILE_KIND_NAME_LEN
+}

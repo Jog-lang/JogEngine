@@ -115,6 +115,71 @@ fn level_set(s: *Scene, tx: i64, ty: i64, tid: i64): i64 {
     return 1
 }
 
+// Floor-aware kind id at (tx,ty) on floor f. OOB → WALL id (solid).
+fn level_get_f(s: *Scene, tx: i64, ty: i64, f: i64): i64 {
+    return s.get_cell(tx, ty, f)
+}
+
+// Orientation (0..3) at (tx,ty) on floor f.
+fn level_rot_f(s: *Scene, tx: i64, ty: i64, f: i64): i64 {
+    return s.get_rot(tx, ty, f)
+}
+
+// Place kind + orientation on floor f; marks dirty. Returns 1 when the cell changed, 0 on OOB / no-op.
+// Counts a create when a non-floor kind is placed and a destroy when FLOOR replaces one.
+fn level_set_kind(s: *Scene, tx: i64, ty: i64, f: i64, kind: i64, rot: i64): i64 {
+    val idx = s.cell_index(tx, ty, f)
+    if (idx < 0) {
+        return 0
+    }
+    val old = s.get_cell(tx, ty, f)
+    val old_rot = s.get_rot(tx, ty, f)
+    if (old == kind && old_rot == (rot & 3)) {
+        return 0
+    }
+    if (s.set_cell(tx, ty, f, kind, rot) == 0) {
+        return 0
+    }
+    if (kind != LEVEL_TILE_EMPTY && kind != LEVEL_TILE_FLOOR) {
+        level_create_count = level_create_count + 1
+    } else {
+        if (kind == LEVEL_TILE_FLOOR && old != LEVEL_TILE_EMPTY && old != LEVEL_TILE_FLOOR) {
+            level_destroy_count = level_destroy_count + 1
+        }
+    }
+    level_dirty_flag = 1
+    return 1
+}
+
+// Fill floors 0..N-1 with the bordered-room shell (kind WALL on the rim, FLOOR inside).
+fn level_seed_floors(s: *Scene): i64 {
+    if (s.ok() == 0) {
+        return 0
+    }
+    val w = s.map_w_get()
+    val h = s.map_h_get()
+    val nf = s.floors_get()
+    var f: i64 = 0
+    while (f < nf) {
+        var y: i64 = 0
+        while (y < h) {
+            var x: i64 = 0
+            while (x < w) {
+                var t = LEVEL_TILE_FLOOR
+                if (x == 0 || y == 0 || x == w - 1 || y == h - 1) {
+                    t = LEVEL_TILE_WALL
+                }
+                s.set_cell(x, y, f, t, 0)
+                x = x + 1
+            }
+            y = y + 1
+        }
+        f = f + 1
+    }
+    level_dirty_flag = 1
+    return 1
+}
+
 // Create a wall cell. Returns 1 if a wall was placed, 0 if already wall / OOB.
 fn level_create_wall(s: *Scene, tx: i64, ty: i64): i64 {
     if (level_in_bounds(s, tx, ty) == 0) {

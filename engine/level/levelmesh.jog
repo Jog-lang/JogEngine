@@ -1,0 +1,301 @@
+// Level triangle soup (hybrid floors).
+// Package: engine.level — turns a layered Scene + TileKinds registry into one triangle soup
+// shared by collision (engine.physics → cm_*), the GPU mesh upload and the CPU rasterizer.
+//
+// Per cell the kind registry drives the geometry: a floor slab quad (shared by the floor of this
+// level and the ceiling of the one below), the profile top surface (flat for walls, sloped for
+// ramps, ...) and the exposed side faces (only where the neighbour is lower). Orientation turns
+// the profile in quarter steps. Triangles carry a meta word (kind, floor, cell, face class) so
+// renderers can colour / texture them without knowing any kind by name.
+// Coordinates are world units, z = floor index * floor_h (+ profile height). Slab and profile
+// quads are single (two-sided) triangles; renderers draw both faces.
+
+import std.bytes
+import std.math
+import jog_engine.engine.scene
+
+val LM_TRI_CAP: i64 = 8192
+val LM_FACE_SLAB: i64 = 0
+val LM_FACE_TOP: i64 = 1
+val LM_FACE_SIDE: i64 = 2
+
+var lm_ax: f64 = 0.0
+var lm_ay: f64 = 0.0
+var lm_az: f64 = 0.0
+var lm_bx: f64 = 0.0
+var lm_by: f64 = 0.0
+var lm_bz: f64 = 0.0
+var lm_cx: f64 = 0.0
+var lm_cy: f64 = 0.0
+var lm_cz: f64 = 0.0
+var lm_coords: *byte = null
+var lm_meta: *byte = null
+
+/** Triangle soup built from the current Scene (see `LevelMesh.build`). */
+object LevelMesh {
+    n: i64
+    floor_h: f64
+    gen: i64
+    overflow: i64
+    slabs: i64
+}
+
+fn lm_alloc(): i64 {
+    if (lm_coords != null) {
+        return 1
+    }
+    lm_coords = alloc(LM_TRI_CAP * 36)
+    lm_meta = alloc(LM_TRI_CAP * 8)
+    if (lm_coords == null || lm_meta == null) {
+        return 0
+    }
+    return 1
+}
+
+fn lm_set_a(x: f64, y: f64, z: f64) {
+    lm_ax = x
+    lm_ay = y
+    lm_az = z
+}
+
+fn lm_set_b(x: f64, y: f64, z: f64) {
+    lm_bx = x
+    lm_by = y
+    lm_bz = z
+}
+
+fn lm_set_c(x: f64, y: f64, z: f64) {
+    lm_cx = x
+    lm_cy = y
+    lm_cz = z
+}
+
+fn lm_put(i: i64, j: i64, v: f64) {
+    bytes.write_u32_le(lm_coords, (i * 9 + j) * 4, (v * 1000.0 + 0.5) as i64)
+}
+
+// Append lm_a/b/c as one triangle (skips zero-area slivers).
+fn lm_emit(meta: i64) {
+    val e1x = lm_bx - lm_ax
+    val e1y = lm_by - lm_ay
+    val e1z = lm_bz - lm_az
+    val e2x = lm_cx - lm_ax
+    val e2y = lm_cy - lm_ay
+    val e2z = lm_cz - lm_az
+    val nx = e1y * e2z - e1z * e2y
+    val ny = e1z * e2x - e1x * e2z
+    val nz = e1x * e2y - e1y * e2x
+    if (nx * nx + ny * ny + nz * nz < 0.0000001) {
+        return
+    }
+    if (LevelMesh.n >= LM_TRI_CAP) {
+        LevelMesh.overflow = 1
+        return
+    }
+    val i = LevelMesh.n
+    lm_put(i, 0, lm_ax)
+    lm_put(i, 1, lm_ay)
+    lm_put(i, 2, lm_az)
+    lm_put(i, 3, lm_bx)
+    lm_put(i, 4, lm_by)
+    lm_put(i, 5, lm_bz)
+    lm_put(i, 6, lm_cx)
+    lm_put(i, 7, lm_cy)
+    lm_put(i, 8, lm_cz)
+    bytes.write_u64_le(lm_meta, i * 8, meta)
+    LevelMesh.n = i + 1
+}
+
+fn lm_corner_x(x0: f64, k: i64): f64 {
+    return x0 + (((k + 1) >> 1) & 1) as f64
+}
+
+fn lm_corner_y(y0: f64, k: i64): f64 {
+    return y0 + ((k >> 1) & 1) as f64
+}
+
+fn lm_build_cell(s: *Scene, tx: i64, ty: i64, f: i64, kind: i64, fh: f64) {
+    val rot = s.get_rot(tx, ty, f)
+    val base = (f as f64) * fh
+    val x0 = tx as f64
+    val y0 = ty as f64
+    val meta = kind | (f << 8) | (tx << 16) | (ty << 24)
+    if (TileKinds.has_floor(kind) != 0) {
+        val m = meta | (LM_FACE_SLAB << 32)
+        lm_set_a(x0, y0, base)
+        lm_set_b(x0 + 1.0, y0, base)
+        lm_set_c(x0 + 1.0, y0 + 1.0, base)
+        lm_emit(m)
+        lm_set_b(x0 + 1.0, y0 + 1.0, base)
+        lm_set_c(x0, y0 + 1.0, base)
+        lm_emit(m)
+        LevelMesh.slabs = LevelMesh.slabs + 1
+    }
+    val h0 = TileKinds.corner_h(kind, rot, 0) * fh
+    val h1 = TileKinds.corner_h(kind, rot, 1) * fh
+    val h2 = TileKinds.corner_h(kind, rot, 2) * fh
+    val h3 = TileKinds.corner_h(kind, rot, 3) * fh
+    if (h0 + h1 + h2 + h3 < 0.0005) {
+        return
+    }
+    val mt = meta | (LM_FACE_TOP << 32)
+    lm_set_a(x0, y0, base + h0)
+    lm_set_b(x0 + 1.0, y0, base + h1)
+    lm_set_c(x0 + 1.0, y0 + 1.0, base + h2)
+    lm_emit(mt)
+    lm_set_b(x0 + 1.0, y0 + 1.0, base + h2)
+    lm_set_c(x0, y0 + 1.0, base + h3)
+    lm_emit(mt)
+    val ms = meta | (LM_FACE_SIDE << 32)
+    var e: i64 = 0
+    while (e < 4) {
+        val a = e
+        val b = (e + 1) & 3
+        var dx: i64 = 0
+        var dy: i64 = 0
+        if (e == 0) {
+            dy = 0 - 1
+        }
+        if (e == 1) {
+            dx = 1
+        }
+        if (e == 2) {
+            dy = 1
+        }
+        if (e == 3) {
+            dx = 0 - 1
+        }
+        if (s.cell_index(tx + dx, ty + dy, f) >= 0) {
+            val nk = s.get_cell(tx + dx, ty + dy, f)
+            val nr = s.get_rot(tx + dx, ty + dy, f)
+            val ha = TileKinds.corner_h(kind, rot, a) * fh
+            val hb = TileKinds.corner_h(kind, rot, b) * fh
+            val nha = TileKinds.corner_h(nk, nr, (a + 3) & 3) * fh
+            val nhb = TileKinds.corner_h(nk, nr, (b + 1) & 3) * fh
+            if (ha > nha + 0.0005 || hb > nhb + 0.0005) {
+                val la = minf(ha, nha)
+                val lb = minf(hb, nhb)
+                val ax = lm_corner_x(x0, a)
+                val ay = lm_corner_y(y0, a)
+                val bx = lm_corner_x(x0, b)
+                val by = lm_corner_y(y0, b)
+                lm_set_a(ax, ay, base + la)
+                lm_set_b(bx, by, base + lb)
+                lm_set_c(bx, by, base + hb)
+                lm_emit(ms)
+                lm_set_b(bx, by, base + hb)
+                lm_set_c(ax, ay, base + ha)
+                lm_emit(ms)
+            }
+        }
+        e = e + 1
+    }
+}
+
+/**
+ * `LevelMesh.build` rebuild the triangle soup for every floor of `s`. Truncates at `LM_TRI_CAP`
+ * (see `overflowed`). Stamps the scene generation (see `current`).
+ * @param s scene @param floor_h world height of one floor (wall height) @return triangle count.
+ */
+fn LevelMesh.build(s: *Scene, floor_h: f64): i64 {
+    TileKinds.init()
+    LevelMesh.n = 0
+    LevelMesh.overflow = 0
+    LevelMesh.slabs = 0
+    LevelMesh.floor_h = floor_h
+    if (s == null || s.ok() == 0 || lm_alloc() == 0) {
+        return 0
+    }
+    val w = s.map_w_get()
+    val h = s.map_h_get()
+    val nf = s.floors_get()
+    var f: i64 = 0
+    while (f < nf) {
+        var ty: i64 = 0
+        while (ty < h) {
+            var tx: i64 = 0
+            while (tx < w) {
+                val k = s.get_cell(tx, ty, f)
+                if (k != 0) {
+                    lm_build_cell(s, tx, ty, f, k, floor_h)
+                }
+                tx = tx + 1
+            }
+            ty = ty + 1
+        }
+        f = f + 1
+    }
+    LevelMesh.gen = s.generation_get()
+    return LevelMesh.n
+}
+
+/** `LevelMesh.current` @return 1 when the soup was built from the scene's current generation. */
+fn LevelMesh.current(s: *Scene): i64 {
+    if (s == null || LevelMesh.n <= 0) {
+        return 0
+    }
+    if (LevelMesh.gen == s.generation_get()) {
+        return 1
+    }
+    return 0
+}
+
+/** `LevelMesh.count` @return triangles in the soup. */
+fn LevelMesh.count(): i64 {
+    return LevelMesh.n
+}
+
+/** `LevelMesh.slab_count` @return floor-slab cells emitted by the last build. */
+fn LevelMesh.slab_count(): i64 {
+    return LevelMesh.slabs
+}
+
+/** `LevelMesh.overflowed` @return 1 when the last build hit `LM_TRI_CAP` and dropped triangles. */
+fn LevelMesh.overflowed(): i64 {
+    return LevelMesh.overflow
+}
+
+/** `LevelMesh.floor_h_get` @return floor height used by the last build. */
+fn LevelMesh.floor_h_get(): f64 {
+    return LevelMesh.floor_h
+}
+
+/** `LevelMesh.coord` vertex coordinate of triangle `i`. @param i @param j 0..8 = (ax ay az bx by bz cx cy cz). */
+fn LevelMesh.coord(i: i64, j: i64): f64 {
+    if (i < 0 || i >= LevelMesh.n || j < 0 || j > 8) {
+        return 0.0
+    }
+    return (bytes.read_u32_le(lm_coords, (i * 9 + j) * 4) as f64) / 1000.0
+}
+
+fn lm_meta_of(i: i64): i64 {
+    if (i < 0 || i >= LevelMesh.n) {
+        return 0
+    }
+    return bytes.read_u64_le(lm_meta, i * 8)
+}
+
+/** `LevelMesh.kind_of` @return tile kind id of the cell that produced triangle `i`. */
+fn LevelMesh.kind_of(i: i64): i64 {
+    return lm_meta_of(i) & 255
+}
+
+/** `LevelMesh.floor_of` @return floor index of triangle `i`. */
+fn LevelMesh.floor_of(i: i64): i64 {
+    return (lm_meta_of(i) >> 8) & 255
+}
+
+/** `LevelMesh.cell_x_of` @return cell x of triangle `i`. */
+fn LevelMesh.cell_x_of(i: i64): i64 {
+    return (lm_meta_of(i) >> 16) & 255
+}
+
+/** `LevelMesh.cell_y_of` @return cell y of triangle `i`. */
+fn LevelMesh.cell_y_of(i: i64): i64 {
+    return (lm_meta_of(i) >> 24) & 255
+}
+
+/** `LevelMesh.face_of` @return LM_FACE_SLAB / LM_FACE_TOP / LM_FACE_SIDE. */
+fn LevelMesh.face_of(i: i64): i64 {
+    return (lm_meta_of(i) >> 32) & 255
+}
