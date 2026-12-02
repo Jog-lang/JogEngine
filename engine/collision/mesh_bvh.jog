@@ -5,10 +5,10 @@
 
 import std.math
 
-// Caps sized for hybrid/tile maps (~1k tris) so jogrt bump still fits GPU/OBJ smoke.
-val CM_TRI_CAP: i64 = 1024
-val CM_NODE_CAP: i64 = 2048
-val CM_QUERY_CAP: i64 = 128
+// Caps sized for multi-floor hybrid levels (~8k tris; BVH is one node per leaf).
+val CM_TRI_CAP: i64 = 8192
+val CM_NODE_CAP: i64 = 16384
+val CM_QUERY_CAP: i64 = 256
 val CM_STACK_CAP: i64 = 64
 val CM_BUILD_STACK: i64 = 64
 val CM_RESOLVE_ITERS: i64 = 4

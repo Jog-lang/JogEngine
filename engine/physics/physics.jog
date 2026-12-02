@@ -1,8 +1,9 @@
 // Replaceable tile physics (JOG-255).
 // Package: engine.physics — tile solid resolve + collision-grid wall bake + mesh BVH.
 //
-// Rebuild: walk level_solid tiles → coll_grid AABB bodies (id = PHYS_WALL_ID_BASE+…)
-//   and CollisionMesh boxes (12 tris/wall) → static BVH (Option 2).
+// Rebuild: LevelMesh triangle soup (all floors, TileKinds-driven) → static BVH (Option 2);
+//   floor-0 solid cells also → coll_grid AABB bodies (id = PHYS_WALL_ID_BASE+…).
+// Character: phys_char_* wraps cm_char_* (gravity, step-up, jump) — Nav drives it.
 // Move: phys_try_move_circle uses capsule-vs-mesh when BVH ready; else tile AABB.
 //   phys_try_move_aabb stays tile-solid (smoke / 2D). Results in phys_out_* scalars.
 // SIM: phys_step (gated by SCENE_HOOK_PHYSICS) queries contact pairs; dt reserved.
@@ -32,11 +33,15 @@ var phys_step_count: i64 = 0
 var phys_resolve_hits: i64 = 0
 var phys_contact_pairs: i64 = 0
 var phys_use_mesh: i64 = 1
+var phys_floor_h_val: f64 = 1.0
 
 // Last try_move outputs (scalar — callers read after phys_try_move_*).
 var phys_out_x: f64 = 0.0
 var phys_out_y: f64 = 0.0
 var phys_out_hit: i64 = 0
+var phys_out_z_val: f64 = 0.0
+var phys_out_vz_val: f64 = 0.0
+var phys_out_ground: i64 = 0
 
 // Replaceable seam — demos may bind a custom impl; TilePhysics is the stock one.
 /** interface struct `PhysicsBackend`. */
@@ -76,6 +81,17 @@ fn phys_init(tile_size: f64, map_w: i64, map_h: i64): i64 {
     phys_contact_pairs = 0
     phys_ready = 1
     return 1
+}
+
+// World height of one floor (wall height). Rebuild after changing it.
+fn phys_set_floor_h(h: f64) {
+    if (h > 0.01) {
+        phys_floor_h_val = h
+    }
+}
+
+fn phys_floor_h(): f64 {
+    return phys_floor_h_val
 }
 
 fn phys_set_mesh(enabled: i64) {
@@ -139,6 +155,57 @@ fn phys_out_pos_y(): f64 {
 
 fn phys_out_blocked(): i64 {
     return phys_out_hit
+}
+
+fn phys_out_pos_z(): f64 {
+    return phys_out_z_val
+}
+
+fn phys_out_vz(): f64 {
+    return phys_out_vz_val
+}
+
+fn phys_out_grounded(): i64 {
+    return phys_out_ground
+}
+
+// Character controller seam (feet position, capsule params): see cm_char_*.
+fn phys_char_place(x: f64, y: f64, z: f64, vz: f64, grounded: i64) {
+    cm_char_place(x, y, z, vz)
+    cm_char_set_grounded(grounded)
+}
+
+fn phys_char_params(r: f64, height: f64, step_h: f64, gravity: f64) {
+    cm_char_params(r, height, step_h, gravity)
+}
+
+// Launch upward with speed v when grounded. Returns 1 when the jump started.
+fn phys_char_jump(v: f64): i64 {
+    return cm_char_jump(v)
+}
+
+// One frame of horizontal move (dx,dy) + gravity. Writes phys_out_* (x,y,z,vz,grounded).
+// Without a mesh BVH it falls back to the planar tile AABB move at the current z.
+fn phys_char_step(s: *Scene, dx: f64, dy: f64, dt: f64): i64 {
+    if (phys_use_mesh != 0 && cm_ok() != 0 && cm_tri_count() > 0) {
+        val hit = cm_char_step(dx, dy, dt)
+        phys_out_x = cm_char_x()
+        phys_out_y = cm_char_y()
+        phys_out_z_val = cm_char_z()
+        phys_out_vz_val = cm_char_vz()
+        phys_out_ground = cm_char_grounded()
+        phys_out_hit = hit
+        if (hit != 0) {
+            phys_resolve_hits = phys_resolve_hits + 1
+        }
+        return hit
+    }
+    val hit = phys_try_move_circle(s, cm_char_x(), cm_char_y(), cm_char_radius(), dx, dy)
+    cm_char_place(phys_out_x, phys_out_y, cm_char_z(), 0.0)
+    phys_out_z_val = cm_char_z()
+    phys_out_vz_val = 0.0
+    phys_out_ground = 1
+    return hit
 }
 
 // World → tile index (floor toward -inf for negative; maps stay non-negative).
@@ -245,6 +312,7 @@ fn phys_rebuild(s: *Scene): i64 {
             return 0
         }
     }
+    TileKinds.init()
     coll_grid_clear()
     cm_clear()
     phys_wall_bodies = 0
@@ -255,25 +323,28 @@ fn phys_rebuild(s: *Scene): i64 {
     while (ty < h) {
         var tx: i64 = 0
         while (tx < w) {
-            if (level_solid(s, tx, ty) != 0) {
+            if (TileKinds.is_solid(s.get_cell(tx, ty, 0)) != 0) {
                 val id = PHYS_WALL_ID_BASE + ty * w + tx
                 val wx = (tx as f64) * phys_tile
                 val wy = (ty as f64) * phys_tile
                 if (coll_grid_insert_aabb(id, wx, wy, phys_tile, phys_tile) != 0) {
                     phys_wall_bodies = phys_wall_bodies + 1
                 }
-                // Same unit-cube topology as wall_mesh (z-up, tile = 1 world unit).
-                val x0 = wx
-                val y0 = wy
-                val x1 = wx + phys_tile
-                val y1 = wy + phys_tile
-                if (cm_add_box(x0, y0, PHYS_MESH_Z0, x1, y1, PHYS_MESH_Z1) == 0) {
-                    return 0
-                }
             }
             tx = tx + 1
         }
         ty = ty + 1
+    }
+    val nt = LevelMesh.build(s, phys_floor_h_val)
+    var i: i64 = 0
+    while (i < nt) {
+        cm_set_a(LevelMesh.coord(i, 0), LevelMesh.coord(i, 1), LevelMesh.coord(i, 2))
+        cm_set_b(LevelMesh.coord(i, 3), LevelMesh.coord(i, 4), LevelMesh.coord(i, 5))
+        cm_set_c(LevelMesh.coord(i, 6), LevelMesh.coord(i, 7), LevelMesh.coord(i, 8))
+        if (cm_add_tri3() == 0) {
+            return 0
+        }
+        i = i + 1
     }
     if (cm_tri_count() > 0) {
         if (cm_build_bvh() == 0) {
