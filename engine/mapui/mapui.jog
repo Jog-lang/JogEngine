@@ -250,6 +250,10 @@ fn MapUi.reset_stats() {
     MapUi.create_count = 0
     MapUi.destroy_count = 0
     MapUi.last_click = 0
+    MapUi.floor_changes = 0
+    MapUi.rotate_count = 0
+    MapUi.select_count = 0
+    MapUi.blocked_count = 0
 }
 
 /** `MapUi.floor_get` @return floor currently viewed / edited on the overlay. */

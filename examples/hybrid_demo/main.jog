@@ -59,6 +59,7 @@ var smoke_key_pushed: i64 = 0
 var level_rebuild_hits: i64 = 0
 var smoke_map_pushed: i64 = 0
 var smoke_click_pushed: i64 = 0
+var smoke_wheel_pushed: i64 = 0
 var smoke_look_pushed: i64 = 0
 var g_use_gpu: i64 = 0
 
@@ -1104,11 +1105,35 @@ fn *DemoRunner.run_slot(kind: i64, world: *World, dt: f64, ud: *byte) {
             bus_push_mouse(cx, cy, HYBRID_MOUSE_BTN_LEFT, 1)
             smoke_click_pushed = 1
         }
-        if (smoke_click_pushed == 1 && poll_hits >= 16) {
+        // Palette: the last entry (erase) sits right of the map; select it, then click the tile again.
+        if (smoke_click_pushed == 1 && poll_hits >= 15) {
+            val px = 12 + 16 * 8 + 10 + 4
+            val py = 12 + (MapUi.palette_count() - 1) * MAPUI_PAL_ROW_H + 3
+            bus_push_mouse(px, py, HYBRID_MOUSE_BTN_LEFT, 1)
+            smoke_click_pushed = 3
+        }
+        if (smoke_click_pushed == 3 && poll_hits >= 16) {
             val cx = 12 + 6 * 8 + 2
             val cy = 12 + 6 * 8 + 2
             bus_push_mouse(cx, cy, HYBRID_MOUSE_BTN_LEFT, 1)
             smoke_click_pushed = 2
+        }
+        // Wheel changes the edited floor, right-click and R rotate the next placement.
+        if (smoke_click_pushed == 2 && smoke_wheel_pushed == 0 && poll_hits >= 18) {
+            bus_push_wheel(1)
+            smoke_wheel_pushed = 1
+        }
+        if (smoke_wheel_pushed == 1 && poll_hits >= 19) {
+            bus_push_mouse(0, 0, HYBRID_MOUSE_BTN_RIGHT, 1)
+            smoke_wheel_pushed = 2
+        }
+        if (smoke_wheel_pushed == 2 && poll_hits >= 20) {
+            bus_push_key(Scancode.R as i64, 1)
+            smoke_wheel_pushed = 3
+        }
+        if (smoke_wheel_pushed == 3 && poll_hits >= 21) {
+            bus_push_key(Scancode.R as i64, 0)
+            smoke_wheel_pushed = 4
         }
         hybrid_poll(g_scene, bus_runner as BusRunner)
         return
@@ -1277,7 +1302,7 @@ fn main() {
     }
 
     var scene = scene_empty()
-    if (scene.init(16, 16, 32) == 0) {
+    if (scene.init_floors(16, 16, HYBRID_FLOORS, 32) == 0) {
         panic("hybrid_demo scene_init failed\n")
     }
     g_scene = &scene
@@ -1309,6 +1334,8 @@ fn main() {
     Input.bind(ACTION_MOVE_BACK, Scancode.S as i64)
     Input.bind(ACTION_STRAFE_RIGHT, Scancode.D as i64)
     Input.bind(ACTION_TOGGLE_MAP, Scancode.M as i64)
+    Input.bind(ACTION_JUMP, Scancode.Space as i64)
+    Input.bind(ACTION_ROTATE, Scancode.R as i64)
     Input.set_mode(INPUT_MODE_PLAY)
     // 16×16 map @ 8px → 128×128 panel fits in 320×180 fb.
     MapUi.set_layout(12, 12, 8)
@@ -1316,6 +1343,12 @@ fn main() {
     Gfx.set_cube_half(0.28)
     Gfx.set_palette_3d(GFX_CLEAR_ARGB, GFX_FLOOR_ARGB, GFX_WALL0_ARGB, GFX_WALL1_ARGB)
     Gfx.set_palette_2d(GFX_2D_EMPTY, GFX_2D_FLOOR, GFX_2D_WALL, MAPUI_PLAYER_ARGB)
+    if (hybrid_register_kinds() == 0) {
+        panic("hybrid_demo kinds failed\n")
+    }
+    hybrid_setup_palette()
+    phys_set_floor_h(HYBRID_FLOOR_H)
+    Gfx.set_level_mesh(1, HYBRID_FLOOR_H)
     if (hybrid_seed_scene(&scene) == 0) {
         panic("hybrid_demo seed failed\n")
     }
@@ -1335,7 +1368,11 @@ fn main() {
     Nav.set_speed(3.0)
     Nav.set_radius(0.25)
     Nav.set_plane_scale(0.66)
-    Nav.set_eye_z(0.5)
+    Nav.set_eye_z(HYBRID_EYE)
+    Nav.set_body(HYBRID_BODY_H, HYBRID_STEP_H)
+    Nav.set_jump(HYBRID_GRAVITY, HYBRID_JUMP_APEX_FRAC * HYBRID_FLOOR_H)
+    Nav.set_kill_z(HYBRID_KILL_Z)
+    Nav.set_spawn(1.5, 2.5, 0.0, 0.0 - 1.0, 0.0)
     // Slight look-down so the horizon sits above mid-screen.
     Look.apply_default_pitch()
     Nav.bind_camera()
@@ -1380,8 +1417,8 @@ fn main() {
         }
         val win_ptr = sdl_shell_window_ptr(&shell)
         if (r3d_gpu_init_at(win_ptr, 1, c"assets/mesh.vert.spv", c"assets/mesh.frag.spv") != 0) {
-            if (r3d_gpu_upload_atlas_ppm(c"assets/wall_atlas.ppm") != 0) {
-                if (r3d_gpu_upload_walls_from_scene(&scene, 0.0, 1.0) != 0) {
+            if (r3d_gpu_level_atlas_sync() != 0) {
+                if (r3d_gpu_upload_level(&scene, HYBRID_FLOOR_H) != 0) {
                     Gfx.set_backend(GFX_BACKEND_VULKAN)
                     g_use_gpu = 1
                     print("hybrid_demo: Vulkan GPU wall meshes ready\n")
@@ -1449,6 +1486,7 @@ fn main() {
     smoke_key_pushed = 0
     smoke_map_pushed = 0
     smoke_click_pushed = 0
+    smoke_wheel_pushed = 0
     smoke_look_pushed = 0
     level_rebuild_hits = 0
     hybrid_clear_quit()
@@ -1491,6 +1529,30 @@ fn main() {
         if (smoke_physics_resolve(&scene) == 0) {
             panic("hybrid_demo physics resolve failed\n")
         }
+        if (smoke_floors_registry(&scene) == 0) {
+            panic("hybrid_demo floors registry/palette failed\n")
+        }
+        if (smoke_floors_jump(&scene) == 0) {
+            panic("hybrid_demo jump apex failed\n")
+        }
+        if (smoke_floors_half_blocks(&scene) == 0) {
+            panic("hybrid_demo half wall should block walking\n")
+        }
+        if (smoke_floors_half_wall(&scene) == 0) {
+            panic("hybrid_demo jump onto half wall failed\n")
+        }
+        if (smoke_floors_ramp(&scene) == 0) {
+            panic("hybrid_demo ramp floor0->1 failed\n")
+        }
+        if (smoke_floors_ramp_north(&scene) == 0) {
+            panic("hybrid_demo ramp floor1->2 failed\n")
+        }
+        if (smoke_floors_holes(&scene) == 0) {
+            panic("hybrid_demo holes/respawn failed\n")
+        }
+        if (smoke_floors_edit(&scene) == 0) {
+            panic("hybrid_demo floor edit/palette failed\n")
+        }
         // M3/S3 after mutate so (4,4) wall is in the saved blob.
         if (smoke_level_blob(&scene) == 0) {
             panic("hybrid_demo level blob save/load failed\n")
@@ -1505,6 +1567,8 @@ fn main() {
         }
         // Re-pose after resolve smoke (which may leave phys_out dirty).
         Nav.set_pose(1.5, 2.5, 0.0 - 1.0, 0.0)
+        Nav.set_z(0.0)
+        Input.force(ACTION_MOVE_FORWARD, 0)
         Look.apply_default_pitch()
         Nav.bind_camera()
         Nav.sync_world(&world, player)
@@ -1572,8 +1636,11 @@ fn main() {
         if (r3d_gpu_frame_count() < 1) {
             panic("hybrid_demo GPU smoke: no frames\n")
         }
-        if (wall_mesh_cell_count() < 1) {
-            panic("hybrid_demo GPU smoke: no wall cells\n")
+        if (LevelMesh.count() < 100) {
+            panic("hybrid_demo GPU smoke: level mesh empty\n")
+        }
+        if (r3d_gpu_wall_stamp_get() < 2) {
+            panic("hybrid_demo GPU smoke: level mesh not re-uploaded after edit\n")
         }
         print("hybrid_demo GPU smoke ok\n")
     }
@@ -1737,15 +1804,22 @@ fn main() {
         if (Gfx.presents() < SMOKE_FRAMES) {
             panic("hybrid_demo gfx present short\n")
         }
-        if (Gfx.cubes() < 1) {
-            panic("hybrid_demo gfx cubes missing\n")
+        if (Gfx.level_mesh_on() == 0 || Gfx.level_tris_drawn() < 1) {
+            panic("hybrid_demo level mesh triangles missing\n")
         }
         if (Gfx.walls() < 1) {
             panic("hybrid_demo gfx walls missing\n")
         }
+        // Raycaster DDA path stays available for scenes that do not use the level mesh.
+        Gfx.set_level_mesh(0, HYBRID_FLOOR_H)
+        gfx_backend.present(&scene, 0.0)
+        if (Gfx.cubes() < 1) {
+            panic("hybrid_demo gfx cubes missing\n")
+        }
         if (Gfx.dda_columns() < 1) {
             panic("hybrid_demo DDA columns missing\n")
         }
+        Gfx.set_level_mesh(1, HYBRID_FLOOR_H)
         if (Gfx.backend_id() != GFX_BACKEND_CPU) {
             panic("hybrid_demo backend not CPU\n")
         }
@@ -1820,6 +1894,18 @@ fn main() {
         if (MapUi.last_tile_x() != 6 || MapUi.last_tile_y() != 6) {
             panic("hybrid_demo click tile coords\n")
         }
+        if (MapUi.selects() < 1) {
+            panic("hybrid_demo palette click missing\n")
+        }
+        // Wheel moved the edited floor up one; right-click + R rotated the next placement twice.
+        if (MapUi.floor_get() != 1) {
+            panic("hybrid_demo wheel floor change missing\n")
+        }
+        if (MapUi.rotations() < 2 || MapUi.rot_get() != 2) {
+            panic("hybrid_demo right-click / R rotate missing\n")
+        }
+        MapUi.set_floor(&scene, 0)
+        MapUi.palette_select(0)
         // Prove MapUiController.on_click seam + live dirty after reopen.
         MapUi.set_open(1)
         if (map_ctrl.on_click(&scene, 12 + 7 * 8 + 2, 12 + 7 * 8 + 2) != MAPUI_CLICK_CREATE) {

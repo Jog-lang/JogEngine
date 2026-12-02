@@ -27,7 +27,7 @@ val NAV_EYE_Z: f64 = 0.5
 val NAV_DEFAULT_HEIGHT: f64 = 1.0
 val NAV_DEFAULT_STEP_H: f64 = 0.35
 val NAV_DEFAULT_GRAVITY: f64 = 16.0
-val NAV_DEFAULT_KILL_Z: f64 = 0.0 - 6.0
+val NAV_DEFAULT_KILL_Z: f64 = -6.0
 
 // Package singleton floor pose (JOG-266). Move bits come from engine.input.
 /** object `Nav`. */

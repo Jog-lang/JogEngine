@@ -1,0 +1,325 @@
+// hybrid_demo multi-floor smokes (CPU, no window): jump, half-wall, ramp, holes, respawn, palette.
+
+import jog_engine.engine.scene
+import jog_engine.engine.level
+import jog_engine.engine.physics
+import jog_engine.engine.input
+import jog_engine.engine.nav
+import jog_engine.engine.mapui
+
+fn floors_hold(action: i64, down: i64) {
+    Input.force(action, down)
+}
+
+fn floors_run(s: *Scene, frames: i64): i64 {
+    var i: i64 = 0
+    while (i < frames) {
+        Nav.step(s, 0.016)
+        i = i + 1
+    }
+    return frames
+}
+
+fn floors_release_all() {
+    Input.force(ACTION_MOVE_FORWARD, 0)
+    Input.force(ACTION_MOVE_BACK, 0)
+    Input.force(ACTION_STRAFE_LEFT, 0)
+    Input.force(ACTION_STRAFE_RIGHT, 0)
+    Input.force(ACTION_JUMP, 0)
+}
+
+fn floors_settle(s: *Scene) {
+    floors_release_all()
+    floors_run(s, 60)
+}
+
+fn floors_place(x: f64, y: f64, z: f64, dx: f64, dy: f64) {
+    Nav.set_pose(x, y, dx, dy)
+    Nav.set_z(z)
+    Nav.set_spawn(1.5, 2.5, 0.0, 0.0 - 1.0, 0.0)
+}
+
+/** Registry + palette wiring: 4 kinds + erase, hole/slope shapes, tile heights. */
+fn smoke_floors_registry(s: *Scene): i64 {
+    if (s.floors_get() != HYBRID_FLOORS) {
+        return 0
+    }
+    if (TileKinds.count() != 5) {
+        return 0
+    }
+    if (TileKinds.is_solid(HYBRID_KIND_WALL) == 0 || TileKinds.is_solid(HYBRID_KIND_HALF) == 0) {
+        return 0
+    }
+    if (TileKinds.is_solid(HYBRID_KIND_HOLE) != 0 || TileKinds.has_floor(HYBRID_KIND_HOLE) != 0) {
+        return 0
+    }
+    if (TileKinds.max_h(HYBRID_KIND_HALF) != 0.5 || TileKinds.max_h(HYBRID_KIND_WALL) != 1.0) {
+        return 0
+    }
+    if (TileKinds.is_symmetric(HYBRID_KIND_SLOPE) != 0 || TileKinds.is_symmetric(HYBRID_KIND_WALL) == 0) {
+        return 0
+    }
+    if (MapUi.palette_count() != 5) {
+        return 0
+    }
+    if (MapUi.palette_kind_at(0) != HYBRID_KIND_WALL || MapUi.palette_kind_at(1) != HYBRID_KIND_HALF) {
+        return 0
+    }
+    if (MapUi.palette_kind_at(2) != HYBRID_KIND_SLOPE || MapUi.palette_kind_at(3) != HYBRID_KIND_HOLE) {
+        return 0
+    }
+    if (MapUi.palette_kind_at(4) != LEVEL_TILE_FLOOR) {
+        return 0
+    }
+    // Collision mesh holds ramps + slabs + every floor of walls.
+    if (phys_mesh_tri_count() < 200) {
+        return 0
+    }
+    return 1
+}
+
+/** Jump apex ≈ 0.55 of wall height in the open; no keys held = vertical jump. */
+fn smoke_floors_jump(s: *Scene): i64 {
+    floors_place(5.5, 11.5, 0.0, 1.0, 0.0)
+    floors_settle(s)
+    if (Nav.grounded_get() == 0) {
+        return 0
+    }
+    val j0 = Nav.jumps()
+    floors_hold(ACTION_JUMP, 1)
+    var apex = 0.0
+    var i: i64 = 0
+    while (i < 80) {
+        Nav.step(s, 0.016)
+        floors_hold(ACTION_JUMP, 0)
+        if (Nav.z_get() > apex) {
+            apex = Nav.z_get()
+        }
+        i = i + 1
+    }
+    if (Nav.jumps() != j0 + 1) {
+        return 0
+    }
+    val want = HYBRID_JUMP_APEX_FRAC * HYBRID_FLOOR_H
+    if (apex < want - 0.05 || apex > want + 0.05) {
+        return 0
+    }
+    if (Nav.grounded_get() == 0 || Nav.z_get() > 0.02) {
+        return 0
+    }
+    return 1
+}
+
+/** Jump from the ground onto a half wall (height 0.5 wall = 0.75 world), then stand on it. */
+fn smoke_floors_half_wall(s: *Scene): i64 {
+    floors_place(1.5, 6.5, 0.0, 1.0, 0.0)
+    floors_settle(s)
+    floors_hold(ACTION_MOVE_FORWARD, 1)
+    floors_hold(ACTION_JUMP, 1)
+    var peak = 0.0
+    var i: i64 = 0
+    while (i < 44) {
+        Nav.step(s, 0.016)
+        floors_hold(ACTION_JUMP, 0)
+        if (Nav.z_get() > peak) {
+            peak = Nav.z_get()
+        }
+        i = i + 1
+    }
+    floors_release_all()
+    floors_run(s, 20)
+    val half = 0.5 * HYBRID_FLOOR_H
+    if (Nav.pos_x() < 2.05 || Nav.pos_x() > 3.95) {
+        return 0
+    }
+    if (peak < half - 0.05) {
+        return 0
+    }
+    if (Nav.z_get() < half - 0.03 || Nav.z_get() > half + 0.03) {
+        return 0
+    }
+    if (Nav.grounded_get() == 0) {
+        return 0
+    }
+    return 1
+}
+
+/** A half wall cannot be walked onto without a jump. */
+fn smoke_floors_half_blocks(s: *Scene): i64 {
+    floors_place(1.5, 6.5, 0.0, 1.0, 0.0)
+    floors_settle(s)
+    floors_hold(ACTION_MOVE_FORWARD, 1)
+    floors_run(s, 50)
+    floors_release_all()
+    if (Nav.pos_x() > 1.95) {
+        return 0
+    }
+    if (Nav.z_get() > 0.05) {
+        return 0
+    }
+    return 1
+}
+
+/** Walk up the ramp at (12,2): floor 0 → floor 1 over one tile. */
+fn smoke_floors_ramp(s: *Scene): i64 {
+    floors_place(10.6, 2.5, 0.0, 1.0, 0.0)
+    floors_settle(s)
+    floors_hold(ACTION_MOVE_FORWARD, 1)
+    var mid_ok = 0
+    var i: i64 = 0
+    while (i < 120) {
+        Nav.step(s, 0.016)
+        if (Nav.pos_x() > 12.4 && Nav.pos_x() < 12.6 && Nav.z_get() > 0.5 && Nav.z_get() < 1.0) {
+            mid_ok = 1
+        }
+        i = i + 1
+    }
+    floors_release_all()
+    floors_run(s, 20)
+    if (mid_ok == 0) {
+        return 0
+    }
+    if (Nav.pos_x() < 13.2) {
+        return 0
+    }
+    if (Nav.z_get() < HYBRID_FLOOR_H - 0.03 || Nav.z_get() > HYBRID_FLOOR_H + 0.03) {
+        return 0
+    }
+    if (Nav.floor_of(HYBRID_FLOOR_H) != 1) {
+        return 0
+    }
+    return 1
+}
+
+/** Second ramp (north) from floor 1 up to floor 2. */
+fn smoke_floors_ramp_north(s: *Scene): i64 {
+    floors_place(3.5, 14.2, HYBRID_FLOOR_H, 0.0, 0.0 - 1.0)
+    floors_settle(s)
+    floors_hold(ACTION_MOVE_FORWARD, 1)
+    floors_run(s, 140)
+    floors_release_all()
+    floors_run(s, 20)
+    if (Nav.pos_y() > 11.8) {
+        return 0
+    }
+    if (Nav.z_get() < 2.0 * HYBRID_FLOOR_H - 0.03) {
+        return 0
+    }
+    return 1
+}
+
+/** Hole on floor 1 drops to floor 0; hole on floor 0 respawns; jump over a one-tile hole keeps the floor. */
+fn smoke_floors_holes(s: *Scene): i64 {
+    floors_place(9.5, 9.5, HYBRID_FLOOR_H, 1.0, 0.0)
+    floors_run(s, 3)
+    val r0 = Nav.respawns()
+    floors_settle(s)
+    if (Nav.z_get() > 0.05 || Nav.z_get() < 0.0 - 0.05 || Nav.grounded_get() == 0) {
+        return 0
+    }
+    if (Nav.respawns() != r0) {
+        return 0
+    }
+    // Floor 2 shaft: falls two floors.
+    floors_place(9.5, 9.5, 2.0 * HYBRID_FLOOR_H, 1.0, 0.0)
+    floors_settle(s)
+    if (Nav.z_get() > 0.05 || Nav.respawns() != r0) {
+        return 0
+    }
+    // Void: floor-0 hole with nothing below → respawn at spawn.
+    floors_place(8.5, 12.5, 0.0, 1.0, 0.0)
+    floors_run(s, 120)
+    floors_release_all()
+    if (Nav.respawns() != r0 + 1) {
+        return 0
+    }
+    val dx = Nav.pos_x() - 1.5
+    val dy = Nav.pos_y() - 2.5
+    if (dx > 0.3 || dx < 0.0 - 0.3 || dy > 0.3 || dy < 0.0 - 0.3) {
+        return 0
+    }
+    floors_settle(s)
+    if (Nav.z_get() > 0.05) {
+        return 0
+    }
+    return 1
+}
+
+/** Map editing: floor wheel, palette, rotate, place on the selected floor, erase, guard cell. */
+fn smoke_floors_edit(s: *Scene): i64 {
+    MapUi.set_open(1)
+    MapUi.set_floor(s, 0)
+    MapUi.wheel(s, 1)
+    MapUi.wheel(s, 1)
+    MapUi.wheel(s, 1)
+    if (MapUi.floor_get() != 2) {
+        return 0
+    }
+    MapUi.wheel(s, 0 - 1)
+    if (MapUi.floor_get() != 1) {
+        return 0
+    }
+    // Palette: Slope, rotate twice → west, click a cell on floor 1.
+    MapUi.palette_select(2)
+    MapUi.rotate()
+    MapUi.rotate()
+    if (MapUi.rot_get() != HYBRID_ROT_WEST) {
+        return 0
+    }
+    val cx = 12 + 13 * 8 + 2
+    val cy = 12 + 13 * 8 + 2
+    if (MapUi.click(s, cx, cy) != MAPUI_CLICK_CREATE) {
+        return 0
+    }
+    if (level_get_f(s, 13, 13, 1) != HYBRID_KIND_SLOPE || level_rot_f(s, 13, 13, 1) != HYBRID_ROT_WEST) {
+        return 0
+    }
+    if (level_get_f(s, 13, 13, 0) != LEVEL_TILE_FLOOR || level_get_f(s, 13, 13, 2) != LEVEL_TILE_FLOOR) {
+        return 0
+    }
+    // Hole entry empties the cell on this floor only.
+    MapUi.palette_select(3)
+    if (MapUi.click(s, cx, cy) != MAPUI_CLICK_CREATE) {
+        return 0
+    }
+    if (level_get_f(s, 13, 13, 1) != LEVEL_TILE_EMPTY || level_get_f(s, 13, 13, 0) != LEVEL_TILE_FLOOR) {
+        return 0
+    }
+    // Erase entry restores a plain floor.
+    MapUi.palette_select(4)
+    if (MapUi.click(s, cx, cy) != MAPUI_CLICK_DESTROY) {
+        return 0
+    }
+    if (level_get_f(s, 13, 13, 1) != LEVEL_TILE_FLOOR) {
+        return 0
+    }
+    // Guard: cannot wall in the player's own cell.
+    MapUi.palette_select(0)
+    MapUi.set_guard(13, 13, 1)
+    if (MapUi.click(s, cx, cy) != MAPUI_CLICK_BLOCKED) {
+        return 0
+    }
+    if (level_get_f(s, 13, 13, 1) != LEVEL_TILE_FLOOR) {
+        return 0
+    }
+    MapUi.set_guard(0 - 1, 0 - 1, 0 - 1)
+    // Right-hand palette: clicking its second row selects Half wall.
+    val px = 12 + 16 * 8 + 10 + 4
+    val py = 12 + 1 * MAPUI_PAL_ROW_H + 3
+    if (MapUi.click(s, px, py) != MAPUI_CLICK_PALETTE) {
+        return 0
+    }
+    if (MapUi.palette_selected() != 1) {
+        return 0
+    }
+    // Undo the edit so later smokes see the seed layout.
+    level_set_kind(s, 13, 13, 1, LEVEL_TILE_FLOOR, 0)
+    MapUi.palette_select(0)
+    MapUi.rotate()
+    MapUi.rotate()
+    if (MapUi.rot_get() != HYBRID_ROT_EAST) {
+        return 0
+    }
+    MapUi.set_open(0)
+    return 1
+}
