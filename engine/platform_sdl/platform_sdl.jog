@@ -238,6 +238,15 @@ fn *SdlPlatform.poll_events() {
         if (kind == EventTypeId.KeyUp) {
             bus_push_key(self.ev.scancode() as i64, 0)
         }
+        if (kind == EventTypeId.MouseWheel) {
+            val wy = self.ev.wheel_y()
+            if (wy > 0.0) {
+                bus_push_wheel(1)
+            }
+            if (wy < 0.0) {
+                bus_push_wheel(0 - 1)
+            }
+        }
         if (kind == EventTypeId.MouseButtonDown || kind == EventTypeId.MouseButtonUp) {
             var down: i64 = 0
             if (kind == EventTypeId.MouseButtonDown) {

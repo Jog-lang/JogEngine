@@ -29,6 +29,8 @@ val HYBRID_KIND_PRESENT: i64 = 3
 
 // Left mouse button id for map click-edit (matches JogSDL / hybrid_demo).
 val HYBRID_MOUSE_BTN_LEFT: i64 = 1
+// Right mouse button id (rotates the map placement orientation while the overlay is open).
+val HYBRID_MOUSE_BTN_RIGHT: i64 = 3
 
 // Bound host for stock HybridRunner / HybridBusRunner (demo may use free procs instead).
 var hybrid_scene: *Scene = null
@@ -109,6 +111,12 @@ fn hybrid_bus_on_event(phase: i64, ty: i64, a: i64, b: i64, c: i64, d: i64, ud: 
             if (c == HYBRID_MOUSE_BTN_LEFT && d != 0 && s != null) {
                 MapUi.click(s, a, b)
             }
+            if (c == HYBRID_MOUSE_BTN_RIGHT && d != 0 && MapUi.visible() != 0) {
+                MapUi.rotate()
+            }
+        }
+        if (ty == BUS_EV_MOUSE_WHEEL) {
+            MapUi.wheel(s, a)
         }
     }
     if (ty == BUS_EV_QUIT) {
@@ -177,6 +185,9 @@ fn hybrid_present(s: *Scene, dt: f64, bus_runner: BusRunner) {
     s.graphics_present(dt)
     if (s.has_hook(SCENE_HOOK_GRAPHICS) != 0) {
         Gfx.present(s, dt)
+        val pf = Nav.floor_of(LevelMesh.floor_h_get())
+        MapUi.sync_floor(s, pf)
+        MapUi.set_guard(Nav.pos_x() as i64, Nav.pos_y() as i64, pf)
         MapUi.draw(s, Gfx.fb_ptr(), Gfx.fb_width(), Gfx.fb_height(), Nav.pos_x(), Nav.pos_y())
     }
     s.events_end()

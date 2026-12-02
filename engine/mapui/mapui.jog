@@ -9,11 +9,19 @@
 // Draw: mapui_draw after gfx_present into the same ARGB fb (corner panel, not full 2D view).
 // Distinct from gfx GFX_VIEW_2D (full-frame top-down). Replaceable: MapUiController.
 // Palette/layout are demo-configured. Scalar APIs only.
+//
+// Multi-floor editing (hybrid floors): the overlay shows ONE floor of the layered Scene
+// (MapUi.wheel / set_floor), a tile palette to the right of the map (registered TileKinds ids +
+// an erase entry that restores the plain FLOOR kind) and a current orientation (R / right-click
+// via MapUi.rotate). A left click on the map places the selected kind on the viewed floor with
+// that orientation; a click on a palette row selects it. The engine only knows kind ids and the
+// registry's names / colours / profiles; games decide which kinds exist and which go in the palette.
 
 import std.bytes
 import jog_engine.engine.scene
 import jog_engine.engine.level
 import jog_engine.engine.input
+import jog_engine.engine.render2d
 
 val MAPUI_WALL_ARGB: i64 = 4284901119
 val MAPUI_FLOOR_ARGB: i64 = 4281545523
@@ -25,6 +33,17 @@ val MAPUI_BORDER_ARGB: i64 = 4286611584
 val MAPUI_CLICK_MISS: i64 = 0
 val MAPUI_CLICK_CREATE: i64 = 1
 val MAPUI_CLICK_DESTROY: i64 = 2
+val MAPUI_CLICK_PALETTE: i64 = 3
+val MAPUI_CLICK_BLOCKED: i64 = 4
+
+val MAPUI_PAL_CAP: i64 = 12
+val MAPUI_PAL_ROW_H: i64 = 12
+val MAPUI_PAL_W: i64 = 84
+val MAPUI_HILITE_ARGB: i64 = 4294956800
+val MAPUI_TEXT_ARGB: i64 = 4291611852
+
+var mapui_pal_kinds: *byte = null
+var mapui_label: *byte = null
 
 // Package singleton overlay/editor state + palette (JOG-266 / JOG-268).
 /** object `MapUi`. */
@@ -49,6 +68,19 @@ object MapUi {
     player_argb: i64
     panel_argb: i64
     border_argb: i64
+    floor: i64
+    rot: i64
+    pal_n: i64
+    pal_sel: i64
+    player_floor: i64
+    floor_synced: i64
+    guard_x: i64
+    guard_y: i64
+    guard_f: i64
+    floor_changes: i64
+    rotate_count: i64
+    select_count: i64
+    blocked_count: i64
 }
 
 // Replaceable seam — demos may swap; DefaultMapUi is stock.
@@ -86,6 +118,26 @@ fn MapUi.init(): i64 {
     MapUi.player_argb = MAPUI_PLAYER_ARGB
     MapUi.panel_argb = MAPUI_PANEL_ARGB
     MapUi.border_argb = MAPUI_BORDER_ARGB
+    MapUi.floor = 0
+    MapUi.rot = 0
+    MapUi.pal_n = 0
+    MapUi.pal_sel = 0
+    MapUi.player_floor = 0
+    MapUi.floor_synced = 0
+    MapUi.guard_x = 0 - 1
+    MapUi.guard_y = 0 - 1
+    MapUi.guard_f = 0 - 1
+    MapUi.floor_changes = 0
+    MapUi.rotate_count = 0
+    MapUi.select_count = 0
+    MapUi.blocked_count = 0
+    if (mapui_pal_kinds == null) {
+        mapui_pal_kinds = alloc(MAPUI_PAL_CAP * 8)
+        mapui_label = alloc(32)
+        if (mapui_pal_kinds == null || mapui_label == null) {
+            return 0
+        }
+    }
     MapUi.ready = 1
     if (Input.ok() != 0) {
         Input.set_mode(INPUT_MODE_PLAY)
@@ -200,6 +252,161 @@ fn MapUi.reset_stats() {
     MapUi.last_click = 0
 }
 
+/** `MapUi.floor_get` @return floor currently viewed / edited on the overlay. */
+fn MapUi.floor_get(): i64 {
+    return MapUi.floor
+}
+
+/** `MapUi.set_floor` view / edit floor `f` (clamped to the scene's floors). @param s @param f. */
+fn MapUi.set_floor(s: *Scene, f: i64) {
+    var nf: i64 = 1
+    if (s != null && s.ok() != 0) {
+        nf = s.floors_get()
+    }
+    var v = f
+    if (v >= nf) {
+        v = nf - 1
+    }
+    if (v < 0) {
+        v = 0
+    }
+    if (v != MapUi.floor) {
+        MapUi.floor = v
+        MapUi.floor_changes = MapUi.floor_changes + 1
+    }
+}
+
+/** `MapUi.wheel` mouse wheel while the map is open: +1 = floor up, -1 = floor down. @param s @param dy. */
+fn MapUi.wheel(s: *Scene, dy: i64) {
+    if (MapUi.ready == 0 || MapUi.open == 0 || s == null) {
+        return
+    }
+    if (dy > 0) {
+        MapUi.set_floor(s, MapUi.floor + 1)
+    }
+    if (dy < 0) {
+        MapUi.set_floor(s, MapUi.floor - 1)
+    }
+}
+
+/** `MapUi.sync_floor` once per map open, jump the overlay to the player's floor; also feeds the player marker. @param f player floor. */
+fn MapUi.sync_floor(s: *Scene, f: i64) {
+    MapUi.player_floor = f
+    if (MapUi.open != 0 && MapUi.floor_synced == 0) {
+        MapUi.floor_synced = 1
+        MapUi.set_floor(s, f)
+    }
+}
+
+/** `MapUi.set_guard` cell (on floor f) where solid kinds may not be placed (the player's cell); f < 0 disables. @param tx @param ty @param f. */
+fn MapUi.set_guard(tx: i64, ty: i64, f: i64) {
+    MapUi.guard_x = tx
+    MapUi.guard_y = ty
+    MapUi.guard_f = f
+}
+
+/** `MapUi.rot_get` @return orientation (0..3 quarter turns) used for the next placement. */
+fn MapUi.rot_get(): i64 {
+    return MapUi.rot
+}
+
+/** `MapUi.rotate` advance the placement orientation one quarter turn. */
+fn MapUi.rotate() {
+    MapUi.rot = (MapUi.rot + 1) & 3
+    MapUi.rotate_count = MapUi.rotate_count + 1
+}
+
+/** `MapUi.floor_changes_get` @return times the viewed floor changed. */
+fn MapUi.floor_changes_get(): i64 {
+    return MapUi.floor_changes
+}
+
+/** `MapUi.rotations` @return times the orientation was rotated. */
+fn MapUi.rotations(): i64 {
+    return MapUi.rotate_count
+}
+
+/** `MapUi.selects` @return palette selections made by click. */
+fn MapUi.selects(): i64 {
+    return MapUi.select_count
+}
+
+/** `MapUi.blocked` @return placements refused by the guard cell. */
+fn MapUi.blocked(): i64 {
+    return MapUi.blocked_count
+}
+
+/** `MapUi.palette_clear` drop every palette entry (the erase entry always follows the last kind). */
+fn MapUi.palette_clear() {
+    MapUi.pal_n = 0
+    MapUi.pal_sel = 0
+}
+
+/** `MapUi.palette_add` append a registered tile kind to the palette. @param kind @return 1 when added. */
+fn MapUi.palette_add(kind: i64): i64 {
+    if (mapui_pal_kinds == null || MapUi.pal_n >= MAPUI_PAL_CAP - 1) {
+        return 0
+    }
+    bytes.write_u64_le(mapui_pal_kinds, MapUi.pal_n * 8, kind)
+    MapUi.pal_n = MapUi.pal_n + 1
+    return 1
+}
+
+/** `MapUi.palette_count` @return entries including the trailing erase entry (0 when no palette). */
+fn MapUi.palette_count(): i64 {
+    if (MapUi.pal_n == 0) {
+        return 0
+    }
+    return MapUi.pal_n + 1
+}
+
+/** `MapUi.palette_kind_at` @param i entry @return kind id placed by entry `i` (FLOOR for the erase entry). */
+fn MapUi.palette_kind_at(i: i64): i64 {
+    if (i < 0 || i >= MapUi.pal_n) {
+        return LEVEL_TILE_FLOOR
+    }
+    return bytes.read_u64_le(mapui_pal_kinds, i * 8)
+}
+
+/** `MapUi.palette_select` @param i entry index (0..palette_count-1). */
+fn MapUi.palette_select(i: i64) {
+    if (i < 0 || i >= MapUi.palette_count()) {
+        return
+    }
+    MapUi.pal_sel = i
+}
+
+/** `MapUi.palette_selected` @return selected palette entry index. */
+fn MapUi.palette_selected(): i64 {
+    return MapUi.pal_sel
+}
+
+/** `MapUi.selected_kind` @return tile kind id the next click places. */
+fn MapUi.selected_kind(): i64 {
+    return MapUi.palette_kind_at(MapUi.pal_sel)
+}
+
+fn mapui_pal_x(s: *Scene): i64 {
+    return MapUi.origin_x + s.map_w_get() * MapUi.cell + 10
+}
+
+/** `MapUi.palette_hit` palette entry under a fb pixel. @param s @param fb_x @param fb_y @return entry index or -1. */
+fn MapUi.palette_hit(s: *Scene, fb_x: i64, fb_y: i64): i64 {
+    if (s == null || MapUi.pal_n == 0) {
+        return 0 - 1
+    }
+    val px = mapui_pal_x(s)
+    val py = MapUi.origin_y
+    if (fb_x < px || fb_x >= px + MAPUI_PAL_W || fb_y < py) {
+        return 0 - 1
+    }
+    val i = (fb_y - py) / MAPUI_PAL_ROW_H
+    if (i >= MapUi.palette_count()) {
+        return 0 - 1
+    }
+    return i
+}
+
 // Map fb pixel → tile indices. Returns 1 on hit; writes mapui_last_tx/ty.
 /** `MapUi.hit_tile` @param s @param fb_x @param fb_y @return i64. */
 fn MapUi.hit_tile(s: *Scene, fb_x: i64, fb_y: i64): i64 {
@@ -235,11 +442,37 @@ fn MapUi.click(s: *Scene, fb_x: i64, fb_y: i64): i64 {
     if (MapUi.ready == 0 || MapUi.open == 0 || s == null) {
         return MAPUI_CLICK_MISS
     }
+    val pal = MapUi.palette_hit(s, fb_x, fb_y)
+    if (pal >= 0) {
+        MapUi.palette_select(pal)
+        MapUi.select_count = MapUi.select_count + 1
+        MapUi.last_click = MAPUI_CLICK_PALETTE
+        return MAPUI_CLICK_PALETTE
+    }
     if (MapUi.hit_tile(s, fb_x, fb_y) == 0) {
         return MAPUI_CLICK_MISS
     }
     val tx = MapUi.last_tx
     val ty = MapUi.last_ty
+    if (MapUi.pal_n > 0) {
+        val kind = MapUi.selected_kind()
+        if (TileKinds.is_solid(kind) != 0 && tx == MapUi.guard_x && ty == MapUi.guard_y && MapUi.floor == MapUi.guard_f) {
+            MapUi.blocked_count = MapUi.blocked_count + 1
+            MapUi.last_click = MAPUI_CLICK_BLOCKED
+            return MAPUI_CLICK_BLOCKED
+        }
+        if (level_set_kind(s, tx, ty, MapUi.floor, kind, MapUi.rot) == 0) {
+            return MAPUI_CLICK_MISS
+        }
+        if (kind == LEVEL_TILE_FLOOR) {
+            MapUi.destroy_count = MapUi.destroy_count + 1
+            MapUi.last_click = MAPUI_CLICK_DESTROY
+            return MAPUI_CLICK_DESTROY
+        }
+        MapUi.create_count = MapUi.create_count + 1
+        MapUi.last_click = MAPUI_CLICK_CREATE
+        return MAPUI_CLICK_CREATE
+    }
     if (level_solid(s, tx, ty) != 0) {
         if (level_destroy_wall(s, tx, ty) != 0) {
             MapUi.destroy_count = MapUi.destroy_count + 1
@@ -266,6 +499,7 @@ fn MapUi.set_open(on: i64) {
         return
     }
     MapUi.open = next
+    MapUi.floor_synced = 0
     MapUi.toggle_count = MapUi.toggle_count + 1
     if (MapUi.open != 0) {
         MapUi.open_count = MapUi.open_count + 1
@@ -298,6 +532,9 @@ fn MapUi.poll_actions() {
     if (Input.consume_pressed(ACTION_TOGGLE_MAP) != 0) {
         MapUi.toggle()
     }
+    if (Input.consume_pressed(ACTION_ROTATE) != 0 && MapUi.open != 0) {
+        MapUi.rotate()
+    }
 }
 
 // Edge-triggered toggle: feed scancode into action map, then poll TOGGLE_MAP.
@@ -326,7 +563,108 @@ fn mapui_fill_rect(fb: *byte, fb_w: i64, fb_h: i64, x: i64, y: i64, w: i64, h: i
     }
 }
 
-// Top-down overlay of shared level tiles + player marker. No-op when closed.
+fn mapui_kind_argb(kind: i64): i64 {
+    if (kind == LEVEL_TILE_EMPTY) {
+        return MapUi.empty_argb
+    }
+    if (kind == LEVEL_TILE_FLOOR) {
+        return MapUi.floor_argb
+    }
+    if (kind == LEVEL_TILE_WALL && TileKinds.count() <= 3) {
+        return MapUi.wall_argb
+    }
+    return TileKinds.argb(kind)
+}
+
+// Bright strip along the highest edge of an oriented kind (shows slope / ramp direction).
+fn mapui_orient_tick(fb: *byte, fb_w: i64, fb_h: i64, x: i64, y: i64, cell: i64, kind: i64, rot: i64) {
+    if (TileKinds.is_solid(kind) == 0 || TileKinds.is_symmetric(kind) != 0) {
+        return
+    }
+    var best: i64 = 0
+    var best_sum: f64 = 0.0 - 1.0
+    var e: i64 = 0
+    while (e < 4) {
+        val sum = TileKinds.corner_h(kind, rot, e) + TileKinds.corner_h(kind, rot, (e + 1) & 3)
+        if (sum > best_sum + 0.0005) {
+            best_sum = sum
+            best = e
+        }
+        e = e + 1
+    }
+    var t = cell / 4
+    if (t < 1) {
+        t = 1
+    }
+    if (best == 0) {
+        mapui_fill_rect(fb, fb_w, fb_h, x, y, cell, t, MAPUI_HILITE_ARGB)
+    }
+    if (best == 1) {
+        mapui_fill_rect(fb, fb_w, fb_h, x + cell - t, y, t, cell, MAPUI_HILITE_ARGB)
+    }
+    if (best == 2) {
+        mapui_fill_rect(fb, fb_w, fb_h, x, y + cell - t, cell, t, MAPUI_HILITE_ARGB)
+    }
+    if (best == 3) {
+        mapui_fill_rect(fb, fb_w, fb_h, x, y, t, cell, MAPUI_HILITE_ARGB)
+    }
+}
+
+// "<prefix><a>/<b>" style label into the shared 32-byte buffer.
+fn mapui_label_nums(prefix: *byte, a: i64, b: i64): *byte {
+    var n: i64 = 0
+    while (prefix[n] != 0 && n < 16) {
+        mapui_label[n] = prefix[n]
+        n = n + 1
+    }
+    mapui_label[n] = 48 + (a % 10)
+    n = n + 1
+    mapui_label[n] = 47
+    n = n + 1
+    mapui_label[n] = 48 + (b % 10)
+    n = n + 1
+    mapui_label[n] = 0
+    return mapui_label
+}
+
+fn mapui_draw_palette(s: *Scene, fb: *byte, fb_w: i64, fb_h: i64) {
+    val px = mapui_pal_x(s)
+    val py = MapUi.origin_y
+    val n = MapUi.palette_count()
+    var i: i64 = 0
+    while (i < n) {
+        val ry = py + i * MAPUI_PAL_ROW_H
+        var fill = MapUi.panel_argb
+        var border = MapUi.border_argb
+        if (i == MapUi.pal_sel) {
+            fill = 4281545523
+            border = MAPUI_HILITE_ARGB
+        }
+        r2d_ui_panel_border(px, ry, MAPUI_PAL_W, MAPUI_PAL_ROW_H - 1, fill, border, 1)
+        val kind = MapUi.palette_kind_at(i)
+        var sw = mapui_kind_argb(kind)
+        if (kind == LEVEL_TILE_EMPTY) {
+            sw = 4278190335
+        }
+        mapui_fill_rect(fb, fb_w, fb_h, px + 3, ry + 2, 7, 7, sw)
+        if (i == MapUi.pal_sel) {
+            mapui_orient_tick(fb, fb_w, fb_h, px + 3, ry + 2, 7, kind, MapUi.rot)
+        }
+        if (i < MapUi.pal_n) {
+            r2d_ui_text(px + 14, ry + 2, 1, MAPUI_TEXT_ARGB, TileKinds.name_ptr(kind))
+        } else {
+            r2d_ui_text(px + 14, ry + 2, 1, MAPUI_TEXT_ARGB, c"ERASE")
+        }
+        i = i + 1
+    }
+    val hy = py + n * MAPUI_PAL_ROW_H + 4
+    r2d_ui_text(px, hy, 1, MAPUI_TEXT_ARGB, mapui_label_nums(c"ROT ", MapUi.rot, 3))
+    r2d_ui_text(px, hy + 10, 1, MAPUI_TEXT_ARGB, c"WHEEL FLOOR")
+    r2d_ui_text(px, hy + 20, 1, MAPUI_TEXT_ARGB, c"R TURN")
+}
+
+// Top-down overlay of ONE floor of the layered level + player marker (on that floor) + palette.
+// No-op when closed.
 /** `MapUi.draw` @param s @param fb @param fb_w @param fb_h @param player_x @param player_y. */
 fn MapUi.draw(s: *Scene, fb: *byte, fb_w: i64, fb_h: i64, player_x: f64, player_y: f64) {
     if (MapUi.ready == 0 || MapUi.open == 0 || s == null || fb == null) {
@@ -335,6 +673,7 @@ fn MapUi.draw(s: *Scene, fb: *byte, fb_w: i64, fb_h: i64, player_x: f64, player_
     if (s.ok() == 0) {
         return
     }
+    r2d_bind_fb(fb, fb_w, fb_h)
     val mw = s.map_w_get()
     val mh = s.map_h_get()
     val cell = MapUi.cell
@@ -348,24 +687,20 @@ fn MapUi.draw(s: *Scene, fb: *byte, fb_w: i64, fb_h: i64, player_x: f64, player_
     while (ty < mh) {
         var tx: i64 = 0
         while (tx < mw) {
-            val tid = level_get(s, tx, ty)
-            var argb = MapUi.empty_argb
-            if (tid == LEVEL_TILE_FLOOR) {
-                argb = MapUi.floor_argb
+            val kind = s.get_cell(tx, ty, MapUi.floor)
+            mapui_fill_rect(fb, fb_w, fb_h, ox + tx * cell, oy + ty * cell, cell, cell, mapui_kind_argb(kind))
+            if (kind > LEVEL_TILE_WALL) {
+                mapui_orient_tick(fb, fb_w, fb_h, ox + tx * cell, oy + ty * cell, cell, kind, s.get_rot(tx, ty, MapUi.floor))
             }
-            if (tid == LEVEL_TILE_WALL) {
-                argb = MapUi.wall_argb
-            }
-            mapui_fill_rect(fb, fb_w, fb_h, ox + tx * cell, oy + ty * cell, cell, cell, argb)
             tx = tx + 1
         }
         ty = ty + 1
     }
 
-    // Player marker (floor-plane coords → tile center).
+    // Player marker (floor-plane coords → tile center), only on the player's floor.
     val px = (player_x as i64)
     val py = (player_y as i64)
-    if (px >= 0 && py >= 0 && px < mw && py < mh) {
+    if (px >= 0 && py >= 0 && px < mw && py < mh && MapUi.player_floor == MapUi.floor) {
         val mx = ox + px * cell + cell / 4
         val my = oy + py * cell + cell / 4
         val ms = cell / 2
@@ -374,6 +709,10 @@ fn MapUi.draw(s: *Scene, fb: *byte, fb_w: i64, fb_h: i64, player_x: f64, player_
         } else {
             mapui_fill_rect(fb, fb_w, fb_h, mx, my, ms, ms, MapUi.player_argb)
         }
+    }
+    r2d_ui_text(ox, oy - 10, 1, MAPUI_TEXT_ARGB, mapui_label_nums(c"FLOOR ", MapUi.floor + 1, s.floors_get()))
+    if (MapUi.pal_n > 0) {
+        mapui_draw_palette(s, fb, fb_w, fb_h)
     }
     MapUi.draw_count = MapUi.draw_count + 1
 }

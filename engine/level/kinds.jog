@@ -115,6 +115,27 @@ fn TileKinds.init() {
     TileKinds.set_color(w, 0xFFB0B0B8)
 }
 
+/** `TileKinds.set_name` rename a kind (copied, truncated to 23 bytes). @param id @param name C string. */
+fn TileKinds.set_name(id: i64, name: *byte) {
+    if (id < 0 || id >= TileKinds.n || name == null) {
+        return
+    }
+    var i: i64 = 0
+    var done: i64 = 0
+    while (i < TILE_KIND_NAME_LEN - 1) {
+        var c: i64 = 0
+        if (done == 0) {
+            c = (name[i] as i64) & 255
+            if (c == 0) {
+                done = 1
+            }
+        }
+        TileKinds.names[id * TILE_KIND_NAME_LEN + i] = c
+        i = i + 1
+    }
+    TileKinds.names[id * TILE_KIND_NAME_LEN + TILE_KIND_NAME_LEN - 1] = 0
+}
+
 /** `TileKinds.set_floor` @param id @param on 1 when the cell carries a floor slab (0 = see-through hole). */
 fn TileKinds.set_floor(id: i64, on: i64) {
     if (id < 0 || id >= TileKinds.n) {
