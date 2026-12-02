@@ -6,6 +6,7 @@ import std.c
 import std.math
 import jog_engine.engine.assets
 import jog_engine.engine.scene
+import jog_engine.engine.level
 import jog_sdl.sdl.gpu
 
 var r3d_gpu_device: *byte = null
@@ -37,6 +38,12 @@ var r3d_gpu_wall_scene_gen: i64 = 0
 var r3d_gpu_wall_synced: i64 = 0
 var r3d_gpu_wall_z0: f64 = 0.0
 var r3d_gpu_wall_z1: f64 = 1.0
+var r3d_gpu_atlas_rgba: *byte = null
+var r3d_gpu_atlas_sig: i64 = 0 - 1
+var r3d_gpu_atlas_src: *byte = null
+var r3d_gpu_level_scratch: *byte = null
+var r3d_gpu_level_scratch_cap: i64 = 0
+var r3d_gpu_level_synced: i64 = 0
 
 // jog_f32_bits provided by JogCompiler runtime (Wave 1 Friction — no host libf32bits).
 extern {
@@ -252,33 +259,31 @@ fn r3d_gpu_shutdown() {
     r3d_gpu_wall_synced = 0
 }
 
-fn r3d_gpu_upload_atlas_ppm(path: *byte): i64 {
-    if (r3d_gpu_ok == 0) {
+// Upload a 64x64 ARGB (AARRGGBB LE) atlas; replaces any previous atlas texture.
+fn r3d_gpu_upload_atlas_argb(pixels: *byte): i64 {
+    if (r3d_gpu_ok == 0 || pixels == null) {
         return 0
     }
-    val pixels = alloc(64 * 64 * 4)
-    if (pixels == null) {
-        return 0
+    if (r3d_gpu_atlas_rgba == null) {
+        r3d_gpu_atlas_rgba = alloc(64 * 64 * 4)
+        if (r3d_gpu_atlas_rgba == null) {
+            return 0
+        }
     }
-    if (tex_load_ppm(path, pixels, 64 * 64 * 4) != 0) {
-        return 0
-    }
-    // Convert AARRGGBB → RGBA8 for R8G8B8A8_UNORM
-    val rgba = alloc(64 * 64 * 4)
-    if (rgba == null) {
-        return 0
-    }
+    val rgba = r3d_gpu_atlas_rgba
     var i: i64 = 0
     while (i < 64 * 64) {
         val argb = tex_peek32(pixels, i * 4)
-        val r = (argb >> 16) & 255
-        val g = (argb >> 8) & 255
-        val b = argb & 255
-        rgba[i * 4] = r
-        rgba[i * 4 + 1] = g
-        rgba[i * 4 + 2] = b
+        rgba[i * 4] = (argb >> 16) & 255
+        rgba[i * 4 + 1] = (argb >> 8) & 255
+        rgba[i * 4 + 2] = argb & 255
         rgba[i * 4 + 3] = 255
         i = i + 1
+    }
+    if (r3d_gpu_atlas_tex != null) {
+        WaitForGPUIdle(r3d_gpu_device)
+        ReleaseGPUTexture(r3d_gpu_device, r3d_gpu_atlas_tex)
+        r3d_gpu_atlas_tex = null
     }
     val tinfo = gpu_pack_texture_2d(GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, GPU_TEXTUREUSAGE_SAMPLER, 64, 64)
     r3d_gpu_atlas_tex = CreateGPUTexture(r3d_gpu_device, tinfo)
@@ -293,6 +298,7 @@ fn r3d_gpu_upload_atlas_ppm(path: *byte): i64 {
     }
     val map = MapGPUTransferBuffer(r3d_gpu_device, tbuf, 0)
     if (map == null) {
+        ReleaseGPUTransferBuffer(r3d_gpu_device, tbuf)
         return 0
     }
     var j: i64 = 0
@@ -303,6 +309,7 @@ fn r3d_gpu_upload_atlas_ppm(path: *byte): i64 {
     UnmapGPUTransferBuffer(r3d_gpu_device, tbuf)
     val cmd = AcquireGPUCommandBuffer(r3d_gpu_device)
     if (cmd == null) {
+        ReleaseGPUTransferBuffer(r3d_gpu_device, tbuf)
         return 0
     }
     val copy = BeginGPUCopyPass(cmd)
@@ -311,12 +318,28 @@ fn r3d_gpu_upload_atlas_ppm(path: *byte): i64 {
     UploadToGPUTexture(copy, src, dst, 0)
     EndGPUCopyPass(copy)
     if (SubmitGPUCommandBuffer(cmd) == 0) {
+        ReleaseGPUTransferBuffer(r3d_gpu_device, tbuf)
         return 0
     }
     // Transfer buffer must outlive the copy; wait before release.
     WaitForGPUIdle(r3d_gpu_device)
     ReleaseGPUTransferBuffer(r3d_gpu_device, tbuf)
     return 1
+}
+
+fn r3d_gpu_upload_atlas_ppm(path: *byte): i64 {
+    if (r3d_gpu_ok == 0) {
+        return 0
+    }
+    val pixels = alloc(64 * 64 * 4)
+    if (pixels == null) {
+        return 0
+    }
+    if (tex_load_ppm(path, pixels, 64 * 64 * 4) != 0) {
+        return 0
+    }
+    r3d_gpu_atlas_sig = 0 - 1
+    return r3d_gpu_upload_atlas_argb(pixels)
 }
 
 // Upload meshbin bytes already in memory (header + VB + IB). Replaces prior mesh.
@@ -440,6 +463,7 @@ fn r3d_gpu_upload_walls_from_scene(s: *Scene, z0: f64, z1: f64): i64 {
     r3d_gpu_wall_stamp = r3d_gpu_wall_stamp + 1
     r3d_gpu_wall_scene_gen = s.generation_get()
     r3d_gpu_wall_synced = 1
+    r3d_gpu_level_synced = 0
     return 1
 }
 
@@ -454,6 +478,159 @@ fn r3d_gpu_sync_walls(s: *Scene): i64 {
         }
     }
     return r3d_gpu_upload_walls_from_scene(s, r3d_gpu_wall_z0, r3d_gpu_wall_z1)
+}
+
+// Kind palette atlas: kind k owns texel columns 4k..4k+3 of the 64x64 atlas (solid ARGB).
+fn r3d_gpu_level_atlas_sync(): i64 {
+    var sig: i64 = TileKinds.count() + 1
+    var k: i64 = 0
+    while (k < TILE_KINDS_CAP) {
+        sig = (sig * 31 + TileKinds.argb(k)) & 1152921504606846975
+        k = k + 1
+    }
+    if (sig == r3d_gpu_atlas_sig && r3d_gpu_atlas_tex != null) {
+        return 1
+    }
+    if (r3d_gpu_atlas_src == null) {
+        r3d_gpu_atlas_src = alloc(64 * 64 * 4)
+        if (r3d_gpu_atlas_src == null) {
+            return 0
+        }
+    }
+    var y: i64 = 0
+    while (y < 64) {
+        var x: i64 = 0
+        while (x < 64) {
+            tex_poke32(r3d_gpu_atlas_src, (y * 64 + x) * 4, TileKinds.argb(x / 4))
+            x = x + 1
+        }
+        y = y + 1
+    }
+    if (r3d_gpu_upload_atlas_argb(r3d_gpu_atlas_src) == 0) {
+        return 0
+    }
+    r3d_gpu_atlas_sig = sig
+    return 1
+}
+
+fn r3d_gpu_level_vert(buf: *byte, off: i64, x: f64, y: f64, z: f64, kind: i64) {
+    gpu_store_u32(buf, off, jog_f32_bits(x))
+    gpu_store_u32(buf, off + 4, jog_f32_bits(y))
+    gpu_store_u32(buf, off + 8, jog_f32_bits(z))
+    gpu_store_u32(buf, off + 12, jog_f32_bits(((kind * 4 + 2) as f64) / 64.0))
+    gpu_store_u32(buf, off + 16, jog_f32_bits(0.5))
+}
+
+fn r3d_gpu_level_normal(buf: *byte, off: i64, nx: f64, ny: f64, nz: f64) {
+    gpu_store_u32(buf, off + 20, jog_f32_bits(nx))
+    gpu_store_u32(buf, off + 24, jog_f32_bits(ny))
+    gpu_store_u32(buf, off + 28, jog_f32_bits(nz))
+}
+
+// Write the LevelMesh soup as meshbin (3 verts per triangle, flat normals, kind-palette UVs).
+fn r3d_gpu_level_pack(buf: *byte): i64 {
+    val n = LevelMesh.count()
+    gpu_store_u32(buf, 0, (n * 3) as u32)
+    gpu_store_u32(buf, 4, (n * 3) as u32)
+    val vb_base = 8
+    val ib_base = 8 + n * 3 * 32
+    var t: i64 = 0
+    while (t < n) {
+        val kind = LevelMesh.kind_of(t)
+        val ax = LevelMesh.coord(t, 0)
+        val ay = LevelMesh.coord(t, 1)
+        val az = LevelMesh.coord(t, 2)
+        val bx = LevelMesh.coord(t, 3)
+        val by = LevelMesh.coord(t, 4)
+        val bz = LevelMesh.coord(t, 5)
+        val cx = LevelMesh.coord(t, 6)
+        val cy = LevelMesh.coord(t, 7)
+        val cz = LevelMesh.coord(t, 8)
+        val e1x = bx - ax
+        val e1y = by - ay
+        val e1z = bz - az
+        val e2x = cx - ax
+        val e2y = cy - ay
+        val e2z = cz - az
+        var nx = e1y * e2z - e1z * e2y
+        var ny = e1z * e2x - e1x * e2z
+        var nz = e1x * e2y - e1y * e2x
+        val len = sqrt(nx * nx + ny * ny + nz * nz)
+        if (len > 0.000001) {
+            nx = nx / len
+            ny = ny / len
+            nz = nz / len
+        }
+        val vo = vb_base + t * 96
+        r3d_gpu_level_vert(buf, vo, ax, ay, az, kind)
+        r3d_gpu_level_normal(buf, vo, nx, ny, nz)
+        r3d_gpu_level_vert(buf, vo + 32, bx, by, bz, kind)
+        r3d_gpu_level_normal(buf, vo + 32, nx, ny, nz)
+        r3d_gpu_level_vert(buf, vo + 64, cx, cy, cz, kind)
+        r3d_gpu_level_normal(buf, vo + 64, nx, ny, nz)
+        val io = ib_base + t * 12
+        gpu_store_u32(buf, io, (t * 3) as u32)
+        gpu_store_u32(buf, io + 4, (t * 3 + 1) as u32)
+        gpu_store_u32(buf, io + 8, (t * 3 + 2) as u32)
+        t = t + 1
+    }
+    return 8 + n * 3 * 32 + n * 3 * 4
+}
+
+/**
+ * `r3d_gpu_upload_level` upload the current `LevelMesh` (every floor, slope, slab) as the GPU
+ * mesh. Colours come from the TileKinds palette atlas, one texel column group per kind.
+ * @param s scene @param floor_h wall height used if the soup must be rebuilt @return 1 on success.
+ */
+fn r3d_gpu_upload_level(s: *Scene, floor_h: f64): i64 {
+    if (r3d_gpu_ok == 0 || s == null) {
+        return 0
+    }
+    if (LevelMesh.current(s) == 0) {
+        LevelMesh.build(s, floor_h)
+    }
+    val n = LevelMesh.count()
+    if (n <= 0) {
+        return 0
+    }
+    if (r3d_gpu_level_atlas_sync() == 0) {
+        return 0
+    }
+    val need = 8 + n * 108
+    if (r3d_gpu_level_scratch == null || r3d_gpu_level_scratch_cap < need) {
+        // Bump alloc — grow once to the full triangle cap so edits never leak a second block.
+        var cap = 8 + LM_TRI_CAP * 108
+        if (cap < need) {
+            cap = need
+        }
+        r3d_gpu_level_scratch = alloc(cap)
+        if (r3d_gpu_level_scratch == null) {
+            return 0
+        }
+        r3d_gpu_level_scratch_cap = cap
+    }
+    val nbytes = r3d_gpu_level_pack(r3d_gpu_level_scratch)
+    if (r3d_gpu_upload_meshbin_buf(r3d_gpu_level_scratch, nbytes) == 0) {
+        return 0
+    }
+    r3d_gpu_wall_stamp = r3d_gpu_wall_stamp + 1
+    r3d_gpu_wall_scene_gen = s.generation_get()
+    r3d_gpu_level_synced = 1
+    r3d_gpu_wall_synced = 0
+    return 1
+}
+
+/** `r3d_gpu_sync_level` re-upload the level mesh when the scene generation moved. @param s @param floor_h. */
+fn r3d_gpu_sync_level(s: *Scene, floor_h: f64): i64 {
+    if (r3d_gpu_ok == 0 || s == null) {
+        return 0
+    }
+    if (r3d_gpu_mesh_ready != 0 && r3d_gpu_level_synced != 0) {
+        if (s.generation_get() == r3d_gpu_wall_scene_gen) {
+            return 1
+        }
+    }
+    return r3d_gpu_upload_level(s, floor_h)
 }
 
 fn r3d_gpu_write_mvp() {

@@ -59,6 +59,9 @@ object Gfx {
     tile_wall_argb: i64
     player_argb: i64
     cube_half: f64
+    level_mesh: i64
+    level_floor_h: f64
+    level_tris: i64
 }
 
 // Present seam: begin/end + 2D/3D draws (iface method indices fixed in JogCompiler).
@@ -121,6 +124,9 @@ fn Gfx.init(fb_w: i64, fb_h: i64): i64 {
     Gfx.tile_wall_argb = GFX_2D_WALL
     Gfx.player_argb = 4294956800
     Gfx.cube_half = GFX_CUBE_HALF
+    Gfx.level_mesh = 0
+    Gfx.level_floor_h = 1.0
+    Gfx.level_tris = 0
     Gfx.ready = 1
     return 1
 }
@@ -236,9 +242,59 @@ fn Gfx.gpu_mesh_active(): i64 {
     return 1
 }
 
+/**
+ * `Gfx.set_level_mesh` switch the 3D view to the multi-floor `LevelMesh` (slabs, ramps, tile
+ * kinds from the registry) instead of the single-layer DDA walls. CPU draws it with a two-sided
+ * z-buffered rasterizer, the GPU path uploads it as the mesh.
+ * @param on 1 to enable @param floor_h wall height (world units per floor).
+ */
+fn Gfx.set_level_mesh(on: i64, floor_h: f64) {
+    Gfx.level_mesh = on
+    if (floor_h > 0.01) {
+        Gfx.level_floor_h = floor_h
+    }
+}
+
+/** `Gfx.level_mesh_on` @return 1 when the level-mesh view is active. */
+fn Gfx.level_mesh_on(): i64 {
+    return Gfx.level_mesh
+}
+
+/** `Gfx.level_tris_drawn` @return triangles rasterized by the last CPU level draw. */
+fn Gfx.level_tris_drawn(): i64 {
+    return Gfx.level_tris
+}
+
+/** `Gfx.draw_level_cpu` CPU rasterize the level mesh (sky fill + two-sided Z). @param s. */
+fn Gfx.draw_level_cpu(s: *Scene) {
+    if (s == null || Gfx.fb == null) {
+        return
+    }
+    if (LevelMesh.current(s) == 0) {
+        LevelMesh.build(s, Gfx.level_floor_h)
+    }
+    Gfx.clear_fb(Gfx.clear_argb)
+    Gfx.clear_depth()
+    Gfx.level_tris = r3d_level_draw(Gfx.fb, Gfx.fb_w, Gfx.fb_h)
+    Gfx.walls_drawn = Gfx.walls_drawn + Gfx.level_tris
+}
+
 // 3D walls: GPU indexed mesh when Vulkan+device ready, else CPU DDA + soft cubes.
 /** `Gfx.present_3d_walls` @param s. */
 fn Gfx.present_3d_walls(s: *Scene) {
+    if (Gfx.level_mesh != 0) {
+        if (Gfx.backend_kind == GFX_BACKEND_VULKAN && r3d_gpu_ready() != 0) {
+            r3d_gpu_sync_level(s, Gfx.level_floor_h)
+            if (r3d_gpu_mesh_ready_flag() != 0) {
+                if (r3d_gpu_present() != 0) {
+                    Gfx.walls_drawn = Gfx.walls_drawn + LevelMesh.count()
+                    return
+                }
+            }
+        }
+        Gfx.draw_level_cpu(s)
+        return
+    }
     if (Gfx.backend_kind == GFX_BACKEND_VULKAN && r3d_gpu_ready() != 0) {
         r3d_gpu_sync_walls(s)
         if (r3d_gpu_mesh_ready_flag() != 0) {
@@ -559,6 +615,10 @@ fn *CpuPresent.present_2d(s: *Scene, dt: f64) {
 
 /** `CpuPresent.present_3d` @param s @param dt. */
 fn *CpuPresent.present_3d(s: *Scene, dt: f64) {
+    if (Gfx.level_mesh != 0) {
+        Gfx.draw_level_cpu(s)
+        return
+    }
     Gfx.clear_depth()
     Gfx.dda_walls(s)
     Gfx.draw_scene_cubes(s)
