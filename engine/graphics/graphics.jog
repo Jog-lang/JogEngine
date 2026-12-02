@@ -6,8 +6,9 @@
 // Camera comes from engine.render3d (nav/look bind). Own fb + per-column depth.
 // Hot path: gfx_present → gfx_dispatch_present (free fns; iface cast optional).
 // Replaceable seams: PresentBackend (begin/present_2d/present_3d/end),
-//   GraphicsBackend.present, SoftGraphics stock. VulkanPresent is shape-compatible
-//   but still draws CPU until a real GPU path binds. Gated by SCENE_HOOK_GRAPHICS.
+//   GraphicsBackend.present, SoftGraphics stock.
+// VulkanPresent: when r3d_gpu_ready + mesh uploaded, draws wall meshes via SDL_GPU;
+//   otherwise falls back to CPU DDA (oracle). Gated by SCENE_HOOK_GRAPHICS.
 // Palette + cube half-extent are demo-configured after gfx_init. Scalar APIs only.
 
 import std.bytes
@@ -58,6 +59,9 @@ object Gfx {
     tile_wall_argb: i64
     player_argb: i64
     cube_half: f64
+    level_mesh: i64
+    level_floor_h: f64
+    level_tris: i64
 }
 
 // Present seam: begin/end + 2D/3D draws (iface method indices fixed in JogCompiler).
@@ -120,6 +124,9 @@ fn Gfx.init(fb_w: i64, fb_h: i64): i64 {
     Gfx.tile_wall_argb = GFX_2D_WALL
     Gfx.player_argb = 4294956800
     Gfx.cube_half = GFX_CUBE_HALF
+    Gfx.level_mesh = 0
+    Gfx.level_floor_h = 1.0
+    Gfx.level_tris = 0
     Gfx.ready = 1
     return 1
 }
@@ -211,7 +218,7 @@ fn Gfx.view_mode(): i64 {
     return Gfx.view
 }
 
-// Select CPU vs Vulkan-shaped stub (both currently soft-draw via gfx_dispatch).
+// Select CPU soft path vs Vulkan/SDL_GPU (GPU draws when mesh uploaded).
 /** `Gfx.set_backend` @param kind. */
 fn Gfx.set_backend(kind: i64) {
     if (kind == GFX_BACKEND_VULKAN) {
@@ -221,6 +228,85 @@ fn Gfx.set_backend(kind: i64) {
     }
     Gfx.backend_kind = GFX_BACKEND_CPU
     r3d_set_present_backend(PRESENT_CPU)
+}
+
+// 1 when Vulkan backend is selected and GPU mesh is ready to present.
+/** `Gfx.gpu_mesh_active` @return i64. */
+fn Gfx.gpu_mesh_active(): i64 {
+    if (Gfx.backend_kind != GFX_BACKEND_VULKAN) {
+        return 0
+    }
+    if (r3d_gpu_ready() == 0 || r3d_gpu_mesh_ready_flag() == 0) {
+        return 0
+    }
+    return 1
+}
+
+/**
+ * `Gfx.set_level_mesh` switch the 3D view to the multi-floor `LevelMesh` (slabs, ramps, tile
+ * kinds from the registry) instead of the single-layer DDA walls. CPU draws it with a two-sided
+ * z-buffered rasterizer, the GPU path uploads it as the mesh.
+ * @param on 1 to enable @param floor_h wall height (world units per floor).
+ */
+fn Gfx.set_level_mesh(on: i64, floor_h: f64) {
+    Gfx.level_mesh = on
+    if (floor_h > 0.01) {
+        Gfx.level_floor_h = floor_h
+    }
+}
+
+/** `Gfx.level_mesh_on` @return 1 when the level-mesh view is active. */
+fn Gfx.level_mesh_on(): i64 {
+    return Gfx.level_mesh
+}
+
+/** `Gfx.level_tris_drawn` @return triangles rasterized by the last CPU level draw. */
+fn Gfx.level_tris_drawn(): i64 {
+    return Gfx.level_tris
+}
+
+/** `Gfx.draw_level_cpu` CPU rasterize the level mesh (sky fill + two-sided Z). @param s. */
+fn Gfx.draw_level_cpu(s: *Scene) {
+    if (s == null || Gfx.fb == null) {
+        return
+    }
+    if (LevelMesh.current(s) == 0) {
+        LevelMesh.build(s, Gfx.level_floor_h)
+    }
+    Gfx.clear_fb(Gfx.clear_argb)
+    Gfx.clear_depth()
+    Gfx.level_tris = r3d_level_draw(Gfx.fb, Gfx.fb_w, Gfx.fb_h)
+    Gfx.walls_drawn = Gfx.walls_drawn + Gfx.level_tris
+}
+
+// 3D walls: GPU indexed mesh when Vulkan+device ready, else CPU DDA + soft cubes.
+/** `Gfx.present_3d_walls` @param s. */
+fn Gfx.present_3d_walls(s: *Scene) {
+    if (Gfx.level_mesh != 0) {
+        if (Gfx.backend_kind == GFX_BACKEND_VULKAN && r3d_gpu_ready() != 0) {
+            r3d_gpu_sync_level(s, Gfx.level_floor_h)
+            if (r3d_gpu_mesh_ready_flag() != 0) {
+                if (r3d_gpu_present() != 0) {
+                    Gfx.walls_drawn = Gfx.walls_drawn + LevelMesh.count()
+                    return
+                }
+            }
+        }
+        Gfx.draw_level_cpu(s)
+        return
+    }
+    if (Gfx.backend_kind == GFX_BACKEND_VULKAN && r3d_gpu_ready() != 0) {
+        r3d_gpu_sync_walls(s)
+        if (r3d_gpu_mesh_ready_flag() != 0) {
+            if (r3d_gpu_present() != 0) {
+                Gfx.walls_drawn = Gfx.walls_drawn + wall_mesh_cell_count()
+                return
+            }
+        }
+    }
+    Gfx.clear_depth()
+    Gfx.dda_walls(s)
+    Gfx.draw_scene_cubes(s)
 }
 
 // GFX_VIEW_2D full-frame tiles vs GFX_VIEW_3D DDA+cubes (default).
@@ -529,6 +615,10 @@ fn *CpuPresent.present_2d(s: *Scene, dt: f64) {
 
 /** `CpuPresent.present_3d` @param s @param dt. */
 fn *CpuPresent.present_3d(s: *Scene, dt: f64) {
+    if (Gfx.level_mesh != 0) {
+        Gfx.draw_level_cpu(s)
+        return
+    }
     Gfx.clear_depth()
     Gfx.dda_walls(s)
     Gfx.draw_scene_cubes(s)
@@ -560,9 +650,7 @@ fn *VulkanPresent.present_2d(s: *Scene, dt: f64) {
 
 /** `VulkanPresent.present_3d` @param s @param dt. */
 fn *VulkanPresent.present_3d(s: *Scene, dt: f64) {
-    Gfx.clear_depth()
-    Gfx.dda_walls(s)
-    Gfx.draw_scene_cubes(s)
+    Gfx.present_3d_walls(s)
 }
 
 /** `VulkanPresent.end_frame` @param s @param dt. */
@@ -580,9 +668,7 @@ fn Gfx.dispatch_present(s: *Scene, dt: f64) {
     if (Gfx.view == GFX_VIEW_2D) {
         Gfx.draw_tiles_2d(s)
     } else {
-        Gfx.clear_depth()
-        Gfx.dda_walls(s)
-        Gfx.draw_scene_cubes(s)
+        Gfx.present_3d_walls(s)
     }
     Gfx.present_count = Gfx.present_count + 1
 }

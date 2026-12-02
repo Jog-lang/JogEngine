@@ -1,0 +1,252 @@
+// engine.collision — vertical-capsule character controller over the static triangle mesh.
+// Same package as mesh_bvh.jog. State lives in package scalars (≤6 args, SysV Friction):
+// cm_char_place / cm_char_params, then cm_char_step(dx, dy, dt) each frame.
+// Moves by free-space tests (never penetrates): horizontal substeps with step-up and axis slide,
+// downhill ground snap, gravity + landing bisection, ceiling stop, optional jump impulse.
+// Reusable for any triangle-soup level; knows nothing about tiles or kinds.
+
+import std.math
+
+val CM_CHAR_STEPUP_TRIES: i64 = 7
+val CM_CHAR_BISECT_ITERS: i64 = 8
+
+// Feet position + vertical velocity of the character.
+var cmc_x: f64 = 0.0
+var cmc_y: f64 = 0.0
+var cmc_z: f64 = 0.0
+var cmc_vz: f64 = 0.0
+var cmc_ground: i64 = 0
+var cmc_blocked: i64 = 0
+
+// Capsule radius, total height, max step-up, gravity (units/s²), terminal fall speed.
+var cmc_r: f64 = 0.25
+var cmc_h: f64 = 1.6
+var cmc_step_h: f64 = 0.35
+var cmc_g: f64 = 16.0
+var cmc_vmax: f64 = 14.0
+
+/** `cm_char_place` set feet position + vertical velocity (clears grounded). */
+fn cm_char_place(x: f64, y: f64, z: f64, vz: f64) {
+    cmc_x = x
+    cmc_y = y
+    cmc_z = z
+    cmc_vz = vz
+    cmc_ground = 0
+    cmc_blocked = 0
+}
+
+/** `cm_char_params` capsule radius, total height, max step-up height, gravity. */
+fn cm_char_params(r: f64, height: f64, step_h: f64, gravity: f64) {
+    cmc_r = r
+    if (cmc_r < 0.02) {
+        cmc_r = 0.02
+    }
+    cmc_h = height
+    if (cmc_h < cmc_r * 2.0 + 0.01) {
+        cmc_h = cmc_r * 2.0 + 0.01
+    }
+    cmc_step_h = step_h
+    cmc_g = gravity
+}
+
+/** `cm_char_set_fall_cap` terminal downward speed (units/s). */
+fn cm_char_set_fall_cap(v: f64) {
+    cmc_vmax = v
+}
+
+/** `cm_char_set_grounded` restore the grounded flag (callers re-seat state via cm_char_place). */
+fn cm_char_set_grounded(g: i64) {
+    cmc_ground = g
+}
+
+/** `cm_char_radius` @return capsule radius. */
+fn cm_char_radius(): f64 {
+    return cmc_r
+}
+
+/** `cm_char_x` @return feet x. */
+fn cm_char_x(): f64 {
+    return cmc_x
+}
+
+/** `cm_char_y` @return feet y. */
+fn cm_char_y(): f64 {
+    return cmc_y
+}
+
+/** `cm_char_z` @return feet z. */
+fn cm_char_z(): f64 {
+    return cmc_z
+}
+
+/** `cm_char_vz` @return vertical velocity. */
+fn cm_char_vz(): f64 {
+    return cmc_vz
+}
+
+/** `cm_char_grounded` @return 1 when standing on the mesh after the last step. */
+fn cm_char_grounded(): i64 {
+    return cmc_ground
+}
+
+/** `cm_char_blocked` @return 1 when the last step's horizontal move was blocked (wall). */
+fn cm_char_blocked(): i64 {
+    return cmc_blocked
+}
+
+/** `cm_char_free` @return 1 when the capsule with feet at (x,y,z) touches no triangle. */
+fn cm_char_free(x: f64, y: f64, z: f64): i64 {
+    cm_set_capsule(x, y, z + cmc_r, x, y, z + cmc_h - cmc_r)
+    cm_set_radius(cmc_r)
+    if (cm_collide_capsule() == 0) {
+        return 1
+    }
+    return 0
+}
+
+fn cm_char_stepup(nx: f64, ny: f64): i64 {
+    var k: i64 = 1
+    while (k <= CM_CHAR_STEPUP_TRIES) {
+        val zt = cmc_z + cmc_step_h * (k as f64) / (CM_CHAR_STEPUP_TRIES as f64)
+        if (cm_char_free(nx, ny, zt) != 0) {
+            cmc_z = zt
+            return 1
+        }
+        k = k + 1
+    }
+    return 0
+}
+
+// One horizontal substep with step-up and per-axis slide.
+fn cm_char_move_sub(sx: f64, sy: f64) {
+    if (cm_char_free(cmc_x + sx, cmc_y + sy, cmc_z) != 0) {
+        cmc_x = cmc_x + sx
+        cmc_y = cmc_y + sy
+        return
+    }
+    if (cm_char_stepup(cmc_x + sx, cmc_y + sy) != 0) {
+        cmc_x = cmc_x + sx
+        cmc_y = cmc_y + sy
+        return
+    }
+    var moved: i64 = 0
+    if (fabs(sx) > CM_EPS) {
+        if (cm_char_free(cmc_x + sx, cmc_y, cmc_z) != 0) {
+            cmc_x = cmc_x + sx
+            moved = 1
+        } else {
+            if (cm_char_stepup(cmc_x + sx, cmc_y) != 0) {
+                cmc_x = cmc_x + sx
+                moved = 1
+            }
+        }
+    }
+    if (fabs(sy) > CM_EPS) {
+        if (cm_char_free(cmc_x, cmc_y + sy, cmc_z) != 0) {
+            cmc_y = cmc_y + sy
+            moved = 1
+        } else {
+            if (cm_char_stepup(cmc_x, cmc_y + sy) != 0) {
+                cmc_y = cmc_y + sy
+                moved = 1
+            }
+        }
+    }
+    if (moved == 0) {
+        cmc_blocked = 1
+    }
+}
+
+// Bisect between a free z (hi) and a colliding z (lo) so the capsule rests on the surface.
+fn cm_char_settle(hi_z: f64, lo_z: f64) {
+    var hi = hi_z
+    var lo = lo_z
+    var i: i64 = 0
+    while (i < CM_CHAR_BISECT_ITERS) {
+        val mid = (hi + lo) * 0.5
+        if (cm_char_free(cmc_x, cmc_y, mid) != 0) {
+            hi = mid
+        } else {
+            lo = mid
+        }
+        i = i + 1
+    }
+    cmc_z = hi
+}
+
+/**
+ * `cm_char_jump` launch upward when grounded.
+ * @param v initial upward speed (units/s) @return 1 when the jump started.
+ */
+fn cm_char_jump(v: f64): i64 {
+    if (cmc_ground == 0) {
+        return 0
+    }
+    cmc_vz = v
+    cmc_ground = 0
+    return 1
+}
+
+/**
+ * `cm_char_step` advance the character one frame: horizontal move (dx,dy), then gravity.
+ * Result in `cm_char_x/y/z/vz/grounded`.
+ * @param dx @param dy horizontal displacement this frame @param dt seconds @return 1 when horizontally blocked.
+ */
+fn cm_char_step(dx: f64, dy: f64, dt: f64): i64 {
+    cmc_blocked = 0
+    if (cm_ready == 0) {
+        return 0
+    }
+    if (cm_char_free(cmc_x, cmc_y, cmc_z) == 0) {
+        var up: i64 = 0
+        while (up < 40) {
+            cmc_z = cmc_z + 0.05
+            if (cm_char_free(cmc_x, cmc_y, cmc_z) != 0) {
+                break
+            }
+            up = up + 1
+        }
+    }
+    val was_ground = cmc_ground
+    val max_sub = cmc_r * 0.5
+    val len = sqrt(dx * dx + dy * dy)
+    if (len > CM_EPS) {
+        val n = (len / max_sub) as i64 + 1
+        val sx = dx / (n as f64)
+        val sy = dy / (n as f64)
+        var i: i64 = 0
+        while (i < n) {
+            cm_char_move_sub(sx, sy)
+            i = i + 1
+        }
+    }
+    if (was_ground != 0 && cmc_vz <= 0.0) {
+        if (cm_char_free(cmc_x, cmc_y, cmc_z - cmc_step_h) == 0) {
+            cm_char_settle(cmc_z, cmc_z - cmc_step_h)
+        }
+    }
+    cmc_ground = 0
+    cmc_vz = cmc_vz - cmc_g * dt
+    if (cmc_vz < 0.0 - cmc_vmax) {
+        cmc_vz = 0.0 - cmc_vmax
+    }
+    val dz = cmc_vz * dt
+    val m = (fabs(dz) / max_sub) as i64 + 1
+    val sdz = dz / (m as f64)
+    var j: i64 = 0
+    while (j < m) {
+        val nz = cmc_z + sdz
+        if (cm_char_free(cmc_x, cmc_y, nz) != 0) {
+            cmc_z = nz
+        } else {
+            if (sdz < 0.0) {
+                cm_char_settle(cmc_z, nz)
+                cmc_ground = 1
+            }
+            cmc_vz = 0.0
+            break
+        }
+        j = j + 1
+    }
+    return cmc_blocked
+}

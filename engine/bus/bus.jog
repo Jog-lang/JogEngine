@@ -25,6 +25,8 @@ val BUS_EV_TICK: i64 = 3
 val BUS_EV_MOUSE: i64 = 4
 // Relative mouse look deltas (pixels): a=dx, b=dy. Used when relative lock is on.
 val BUS_EV_MOUSE_MOVE: i64 = 5
+// Mouse wheel: a=+1 (away from user) / -1 steps.
+val BUS_EV_MOUSE_WHEEL: i64 = 6
 val BUS_EV_CUSTOM: i64 = 100
 
 val BUS_CAP: i64 = 64
@@ -250,6 +252,11 @@ fn bus_push_mouse(x: i64, y: i64, button: i64, down: i64): i64 {
 // Relative mouse motion (look): a=dx, b=dy in logical pixels (truncated toward 0).
 fn bus_push_mouse_move(dx: i64, dy: i64): i64 {
     return bus_push(BUS_PHASE_INPUT, BUS_EV_MOUSE_MOVE, dx, dy, 0, 0)
+}
+
+/** `bus_push_wheel` push a wheel step (+1 / -1). @param dy @return 1 when queued. */
+fn bus_push_wheel(dy: i64): i64 {
+    return bus_push(BUS_PHASE_INPUT, BUS_EV_MOUSE_WHEEL, dy, 0, 0, 0)
 }
 
 fn bus_push_tick(tick: i64): i64 {

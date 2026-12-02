@@ -1,0 +1,273 @@
+// engine.render3d — build indexed wall box meshes from solid level tiles.
+// Reusable GPU/CPU mesh source: one unit cube per LEVEL_TILE_WALL cell (z-up).
+// Output is meshbin: u32 nverts, u32 nidx, interleaved f32 POS/UV/NRM, u32 indices.
+// Collision uses the same box topology via engine.collision cm_add_box + BVH (Option 2).
+// Face emit uses package scratch (≤6 args) to avoid SysV 7th-arg Friction.
+
+import jog_engine.engine.scene
+import jog_engine.engine.level
+import jog_sdl.sdl.gpu
+
+val WALL_MESH_VERTS_PER: i64 = 24
+val WALL_MESH_IDX_PER: i64 = 36
+val WALL_MESH_VERT_STRIDE: i64 = 32
+
+var wall_mesh_cells: i64 = 0
+var wall_mesh_verts: i64 = 0
+var wall_mesh_idx: i64 = 0
+
+// Face scratch (set before wall_mesh_emit_face).
+var wm_x0: f64 = 0.0
+var wm_y0: f64 = 0.0
+var wm_z0: f64 = 0.0
+var wm_x1: f64 = 0.0
+var wm_y1: f64 = 0.0
+var wm_z1: f64 = 0.0
+var wm_x2: f64 = 0.0
+var wm_y2: f64 = 0.0
+var wm_z2: f64 = 0.0
+var wm_x3: f64 = 0.0
+var wm_y3: f64 = 0.0
+var wm_z3: f64 = 0.0
+var wm_nx: f64 = 0.0
+var wm_ny: f64 = 0.0
+var wm_nz: f64 = 0.0
+var wm_u0: f64 = 0.0
+var wm_v0: f64 = 0.0
+var wm_u1: f64 = 0.0
+var wm_v1: f64 = 0.0
+
+fn wall_mesh_cell_count(): i64 {
+    return wall_mesh_cells
+}
+
+fn wall_mesh_vert_count(): i64 {
+    return wall_mesh_verts
+}
+
+fn wall_mesh_index_count(): i64 {
+    return wall_mesh_idx
+}
+
+fn wall_mesh_nbytes_for(cells: i64): i64 {
+    if (cells <= 0) {
+        return 8
+    }
+    return 8 + cells * WALL_MESH_VERTS_PER * WALL_MESH_VERT_STRIDE + cells * WALL_MESH_IDX_PER * 4
+}
+
+fn wall_mesh_store_f32(buf: *byte, off: i64, v: f64) {
+    gpu_store_u32(buf, off, jog_f32_bits(v))
+}
+
+fn wall_mesh_store_u32(buf: *byte, off: i64, v: i64) {
+    gpu_store_u32(buf, off, v as u32)
+}
+
+fn wall_mesh_set_face0(x: f64, y: f64, z: f64) {
+    wm_x0 = x
+    wm_y0 = y
+    wm_z0 = z
+}
+
+fn wall_mesh_set_face1(x: f64, y: f64, z: f64) {
+    wm_x1 = x
+    wm_y1 = y
+    wm_z1 = z
+}
+
+fn wall_mesh_set_face2(x: f64, y: f64, z: f64) {
+    wm_x2 = x
+    wm_y2 = y
+    wm_z2 = z
+}
+
+fn wall_mesh_set_face3(x: f64, y: f64, z: f64) {
+    wm_x3 = x
+    wm_y3 = y
+    wm_z3 = z
+}
+
+fn wall_mesh_set_normal(nx: f64, ny: f64, nz: f64) {
+    wm_nx = nx
+    wm_ny = ny
+    wm_nz = nz
+}
+
+fn wall_mesh_set_uv(u0: f64, v0: f64, u1: f64, v1: f64) {
+    wm_u0 = u0
+    wm_v0 = v0
+    wm_u1 = u1
+    wm_v1 = v1
+}
+
+// Emit one cube face as 4 verts + 6 indices from face scratch.
+fn wall_mesh_emit_face(buf: *byte, vert_base: i64, idx_base: i64, base_vi: i64) {
+    wall_mesh_store_f32(buf, vert_base + 0, wm_x0)
+    wall_mesh_store_f32(buf, vert_base + 4, wm_y0)
+    wall_mesh_store_f32(buf, vert_base + 8, wm_z0)
+    wall_mesh_store_f32(buf, vert_base + 12, wm_u0)
+    wall_mesh_store_f32(buf, vert_base + 16, wm_v0)
+    wall_mesh_store_f32(buf, vert_base + 20, wm_nx)
+    wall_mesh_store_f32(buf, vert_base + 24, wm_ny)
+    wall_mesh_store_f32(buf, vert_base + 28, wm_nz)
+
+    wall_mesh_store_f32(buf, vert_base + 32, wm_x1)
+    wall_mesh_store_f32(buf, vert_base + 36, wm_y1)
+    wall_mesh_store_f32(buf, vert_base + 40, wm_z1)
+    wall_mesh_store_f32(buf, vert_base + 44, wm_u1)
+    wall_mesh_store_f32(buf, vert_base + 48, wm_v0)
+    wall_mesh_store_f32(buf, vert_base + 52, wm_nx)
+    wall_mesh_store_f32(buf, vert_base + 56, wm_ny)
+    wall_mesh_store_f32(buf, vert_base + 60, wm_nz)
+
+    wall_mesh_store_f32(buf, vert_base + 64, wm_x2)
+    wall_mesh_store_f32(buf, vert_base + 68, wm_y2)
+    wall_mesh_store_f32(buf, vert_base + 72, wm_z2)
+    wall_mesh_store_f32(buf, vert_base + 76, wm_u1)
+    wall_mesh_store_f32(buf, vert_base + 80, wm_v1)
+    wall_mesh_store_f32(buf, vert_base + 84, wm_nx)
+    wall_mesh_store_f32(buf, vert_base + 88, wm_ny)
+    wall_mesh_store_f32(buf, vert_base + 92, wm_nz)
+
+    wall_mesh_store_f32(buf, vert_base + 96, wm_x3)
+    wall_mesh_store_f32(buf, vert_base + 100, wm_y3)
+    wall_mesh_store_f32(buf, vert_base + 104, wm_z3)
+    wall_mesh_store_f32(buf, vert_base + 108, wm_u0)
+    wall_mesh_store_f32(buf, vert_base + 112, wm_v1)
+    wall_mesh_store_f32(buf, vert_base + 116, wm_nx)
+    wall_mesh_store_f32(buf, vert_base + 120, wm_ny)
+    wall_mesh_store_f32(buf, vert_base + 124, wm_nz)
+
+    wall_mesh_store_u32(buf, idx_base + 0, base_vi)
+    wall_mesh_store_u32(buf, idx_base + 4, base_vi + 1)
+    wall_mesh_store_u32(buf, idx_base + 8, base_vi + 2)
+    wall_mesh_store_u32(buf, idx_base + 12, base_vi)
+    wall_mesh_store_u32(buf, idx_base + 16, base_vi + 2)
+    wall_mesh_store_u32(buf, idx_base + 20, base_vi + 3)
+}
+
+fn wall_mesh_emit_box(buf: *byte, vert_off: i64, idx_off: i64, base_vi: i64, tx: i64, ty: i64, z0: f64, z1: f64) {
+    val x0 = tx as f64
+    val y0 = ty as f64
+    val x1 = x0 + 1.0
+    val y1 = y0 + 1.0
+    // -Y
+    wall_mesh_set_face0(x0, y0, z0)
+    wall_mesh_set_face1(x1, y0, z0)
+    wall_mesh_set_face2(x1, y0, z1)
+    wall_mesh_set_face3(x0, y0, z1)
+    wall_mesh_set_normal(0.0, 0.0 - 1.0, 0.0)
+    wall_mesh_set_uv(0.0, 0.0, 0.5, 1.0)
+    wall_mesh_emit_face(buf, vert_off + 0, idx_off + 0, base_vi + 0)
+    // +Y
+    wall_mesh_set_face0(x1, y1, z0)
+    wall_mesh_set_face1(x0, y1, z0)
+    wall_mesh_set_face2(x0, y1, z1)
+    wall_mesh_set_face3(x1, y1, z1)
+    wall_mesh_set_normal(0.0, 1.0, 0.0)
+    wall_mesh_set_uv(0.0, 0.0, 0.5, 1.0)
+    wall_mesh_emit_face(buf, vert_off + 128, idx_off + 24, base_vi + 4)
+    // -X
+    wall_mesh_set_face0(x0, y1, z0)
+    wall_mesh_set_face1(x0, y0, z0)
+    wall_mesh_set_face2(x0, y0, z1)
+    wall_mesh_set_face3(x0, y1, z1)
+    wall_mesh_set_normal(0.0 - 1.0, 0.0, 0.0)
+    wall_mesh_set_uv(0.0, 0.0, 0.5, 1.0)
+    wall_mesh_emit_face(buf, vert_off + 256, idx_off + 48, base_vi + 8)
+    // +X
+    wall_mesh_set_face0(x1, y0, z0)
+    wall_mesh_set_face1(x1, y1, z0)
+    wall_mesh_set_face2(x1, y1, z1)
+    wall_mesh_set_face3(x1, y0, z1)
+    wall_mesh_set_normal(1.0, 0.0, 0.0)
+    wall_mesh_set_uv(0.0, 0.0, 0.5, 1.0)
+    wall_mesh_emit_face(buf, vert_off + 384, idx_off + 72, base_vi + 12)
+    // -Z bottom
+    wall_mesh_set_face0(x0, y0, z0)
+    wall_mesh_set_face1(x0, y1, z0)
+    wall_mesh_set_face2(x1, y1, z0)
+    wall_mesh_set_face3(x1, y0, z0)
+    wall_mesh_set_normal(0.0, 0.0, 0.0 - 1.0)
+    wall_mesh_set_uv(0.5, 0.0, 1.0, 1.0)
+    wall_mesh_emit_face(buf, vert_off + 512, idx_off + 96, base_vi + 16)
+    // +Z top
+    wall_mesh_set_face0(x0, y0, z1)
+    wall_mesh_set_face1(x1, y0, z1)
+    wall_mesh_set_face2(x1, y1, z1)
+    wall_mesh_set_face3(x0, y1, z1)
+    wall_mesh_set_normal(0.0, 0.0, 1.0)
+    wall_mesh_set_uv(0.5, 0.0, 1.0, 1.0)
+    wall_mesh_emit_face(buf, vert_off + 640, idx_off + 120, base_vi + 20)
+}
+
+/** Count solid wall cells in the scene map. */
+fn wall_mesh_count_cells(s: *Scene): i64 {
+    if (s == null || s.ok() == 0) {
+        return 0
+    }
+    val mw = s.map_w_get()
+    val mh = s.map_h_get()
+    var n: i64 = 0
+    var ty: i64 = 0
+    while (ty < mh) {
+        var tx: i64 = 0
+        while (tx < mw) {
+            if (level_solid(s, tx, ty) != 0) {
+                n = n + 1
+            }
+            tx = tx + 1
+        }
+        ty = ty + 1
+    }
+    return n
+}
+
+// Write meshbin for all solid tiles. Returns nbytes written, or 0 on failure.
+// z0/z1 are wall bottom/top in world units (hybrid uses 0..1).
+fn wall_mesh_build(s: *Scene, dest: *byte, cap: i64, z0: f64, z1: f64): i64 {
+    wall_mesh_cells = 0
+    wall_mesh_verts = 0
+    wall_mesh_idx = 0
+    if (s == null || s.ok() == 0 || dest == null) {
+        return 0
+    }
+    val cells = wall_mesh_count_cells(s)
+    if (cells <= 0) {
+        return 0
+    }
+    val need = wall_mesh_nbytes_for(cells)
+    if (need > cap) {
+        return 0
+    }
+    val nverts = cells * WALL_MESH_VERTS_PER
+    val nidx = cells * WALL_MESH_IDX_PER
+    wall_mesh_store_u32(dest, 0, nverts)
+    wall_mesh_store_u32(dest, 4, nidx)
+    val vb_bytes = nverts * WALL_MESH_VERT_STRIDE
+    val vert_base = 8
+    val idx_base = 8 + vb_bytes
+    val mw = s.map_w_get()
+    val mh = s.map_h_get()
+    var cell_i: i64 = 0
+    var ty: i64 = 0
+    while (ty < mh) {
+        var tx: i64 = 0
+        while (tx < mw) {
+            if (level_solid(s, tx, ty) != 0) {
+                val vo = vert_base + cell_i * WALL_MESH_VERTS_PER * WALL_MESH_VERT_STRIDE
+                val io = idx_base + cell_i * WALL_MESH_IDX_PER * 4
+                val base_vi = cell_i * WALL_MESH_VERTS_PER
+                wall_mesh_emit_box(dest, vo, io, base_vi, tx, ty, z0, z1)
+                cell_i = cell_i + 1
+            }
+            tx = tx + 1
+        }
+        ty = ty + 1
+    }
+    wall_mesh_cells = cells
+    wall_mesh_verts = nverts
+    wall_mesh_idx = nidx
+    return need
+}

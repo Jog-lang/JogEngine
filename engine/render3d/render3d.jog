@@ -1,6 +1,7 @@
 // engine.render3d — PresentBackend switch + camera/depth (Phase 3).
-// Soft-mesh props: softmesh.jog; indexed mesh/Z: mesh_draw.jog; GPU: gpu_present.jog.
-// Phase 5: optional SDL_GPU / Vulkan PresentBackend; CPU remains default oracle.
+// Soft-mesh props: softmesh.jog; indexed mesh/Z: mesh_draw.jog;
+// GPU: gpu_present.jog + wall_mesh.jog (tile → unit-cube meshbin).
+// SDL_GPU / Vulkan PresentBackend; CPU soft path remains the fallback oracle.
 
 val PRESENT_CPU: i64 = 0
 val PRESENT_VULKAN: i64 = 1

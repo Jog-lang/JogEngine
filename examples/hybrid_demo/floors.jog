@@ -1,0 +1,94 @@
+// hybrid_demo multi-floor content: tile kinds (Wall / Half wall / Slope / Hole), palette, seed.
+// The engine only knows the generic TileKinds registry; every hybrid-specific number lives here.
+
+import jog_engine.engine.scene
+import jog_engine.engine.level
+import jog_engine.engine.mapui
+
+val HYBRID_FLOORS: i64 = 3
+val HYBRID_FLOOR_H: f64 = 1.5
+val HYBRID_BODY_H: f64 = 0.65
+val HYBRID_STEP_H: f64 = 0.35
+val HYBRID_EYE: f64 = 0.55
+val HYBRID_GRAVITY: f64 = 16.0
+val HYBRID_JUMP_APEX_FRAC: f64 = 0.55
+val HYBRID_KILL_Z: f64 = -4.5
+
+val HYBRID_KIND_HOLE: i64 = 0
+val HYBRID_KIND_WALL: i64 = 2
+val HYBRID_KIND_HALF: i64 = 3
+val HYBRID_KIND_SLOPE: i64 = 4
+
+// Slope orientation: quarter turns, the high edge faces +x, +y, -x, -y.
+val HYBRID_ROT_EAST: i64 = 0
+val HYBRID_ROT_SOUTH: i64 = 1
+val HYBRID_ROT_WEST: i64 = 2
+val HYBRID_ROT_NORTH: i64 = 3
+
+/** `hybrid_register_kinds` fill the engine TileKinds registry with this demo's four kinds. @return 1 on success. */
+fn hybrid_register_kinds(): i64 {
+    TileKinds.clear()
+    TileKinds.set_name(LEVEL_TILE_EMPTY, c"Hole")
+    val wall = TileKinds.add(c"Wall")
+    val half = TileKinds.add(c"Half wall")
+    val slope = TileKinds.add(c"Slope")
+    if (wall != HYBRID_KIND_WALL || half != HYBRID_KIND_HALF || slope != HYBRID_KIND_SLOPE) {
+        return 0
+    }
+    TileKinds.set_floor(wall, 1)
+    TileKinds.set_profile(wall, 1.0, 1.0, 1.0, 1.0)
+    TileKinds.set_color(wall, 0xFFB0B0B8)
+    TileKinds.set_floor(half, 1)
+    TileKinds.set_profile(half, 0.5, 0.5, 0.5, 0.5)
+    TileKinds.set_color(half, 0xFFD2A24C)
+    TileKinds.set_floor(slope, 1)
+    TileKinds.set_profile(slope, 0.0, 1.0, 1.0, 0.0)
+    TileKinds.set_color(slope, 0xFF5CB85C)
+    return 1
+}
+
+/** `hybrid_setup_palette` map-editor palette: Wall, Half wall, Slope, Hole (+ the automatic erase entry). */
+fn hybrid_setup_palette() {
+    MapUi.palette_clear()
+    MapUi.palette_add(HYBRID_KIND_WALL)
+    MapUi.palette_add(HYBRID_KIND_HALF)
+    MapUi.palette_add(HYBRID_KIND_SLOPE)
+    MapUi.palette_add(HYBRID_KIND_HOLE)
+    MapUi.palette_select(0)
+}
+
+fn hybrid_put(s: *Scene, tx: i64, ty: i64, f: i64, kind: i64, rot: i64) {
+    level_set_kind(s, tx, ty, f, kind, rot)
+}
+
+/** `hybrid_seed_floors` three bordered floors with half walls, two ramps and holes (floor 0 keeps the legacy pillars). */
+fn hybrid_seed_floors(s: *Scene): i64 {
+    if (level_seed_floors(s) == 0) {
+        return 0
+    }
+    // Floor 0: pillars + niche (legacy smoke cells) and half-wall steps near spawn.
+    hybrid_put(s, 5, 5, 0, HYBRID_KIND_WALL, 0)
+    hybrid_put(s, 10, 8, 0, HYBRID_KIND_WALL, 0)
+    hybrid_put(s, 7, 3, 0, HYBRID_KIND_WALL, 0)
+    hybrid_put(s, 8, 3, 0, HYBRID_KIND_WALL, 0)
+    hybrid_put(s, 9, 3, 0, HYBRID_KIND_WALL, 0)
+    hybrid_put(s, 2, 6, 0, HYBRID_KIND_HALF, 0)
+    hybrid_put(s, 3, 6, 0, HYBRID_KIND_HALF, 0)
+    // Ramp east at (12,2) lifts to floor 1; the floor-1 cell above is a hole so the head clears.
+    hybrid_put(s, 12, 2, 0, HYBRID_KIND_SLOPE, HYBRID_ROT_EAST)
+    hybrid_put(s, 12, 2, 1, HYBRID_KIND_HOLE, 0)
+    // Hole straight to the void: respawn test cell.
+    hybrid_put(s, 8, 12, 0, HYBRID_KIND_HOLE, 0)
+    // Floor 1: half walls, ramp north at (3,12) up to floor 2, shaft hole at (9,9).
+    hybrid_put(s, 6, 6, 1, HYBRID_KIND_HALF, 0)
+    hybrid_put(s, 7, 6, 1, HYBRID_KIND_HALF, 0)
+    hybrid_put(s, 3, 12, 1, HYBRID_KIND_SLOPE, HYBRID_ROT_NORTH)
+    hybrid_put(s, 3, 12, 2, HYBRID_KIND_HOLE, 0)
+    hybrid_put(s, 9, 9, 1, HYBRID_KIND_HOLE, 0)
+    // Floor 2: pillars and the matching shaft hole.
+    hybrid_put(s, 9, 9, 2, HYBRID_KIND_HOLE, 0)
+    hybrid_put(s, 10, 10, 2, HYBRID_KIND_WALL, 0)
+    hybrid_put(s, 11, 10, 2, HYBRID_KIND_HALF, 0)
+    level_sync_applied(s)
+    return 1
+}

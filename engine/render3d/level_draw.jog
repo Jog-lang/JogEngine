@@ -1,0 +1,323 @@
+// engine.render3d — CPU level rasterizer (two-sided, near-plane clipped, per-pixel Z).
+// Draws the `LevelMesh` triangle soup (multi-floor tiles, ramps, slabs) with the same camera
+// the GPU path uses (R3dCam + r3d_eye_z). Colour comes from the TileKinds registry; the
+// renderer never branches on a kind by name.
+
+import std.math
+import jog_engine.engine.assets
+import jog_engine.engine.level
+
+var lr_o0x: f64 = 0.0
+var lr_o0y: f64 = 0.0
+var lr_o0z: f64 = 0.0
+var lr_o1x: f64 = 0.0
+var lr_o1y: f64 = 0.0
+var lr_o1z: f64 = 0.0
+var lr_o2x: f64 = 0.0
+var lr_o2y: f64 = 0.0
+var lr_o2z: f64 = 0.0
+var lr_t0x: f64 = 0.0
+var lr_t0y: f64 = 0.0
+var lr_t0z: f64 = 0.0
+var lr_t1x: f64 = 0.0
+var lr_t1y: f64 = 0.0
+var lr_t1z: f64 = 0.0
+var lr_t2x: f64 = 0.0
+var lr_t2y: f64 = 0.0
+var lr_t2z: f64 = 0.0
+var lr_ix: f64 = 0.0
+var lr_iy: f64 = 0.0
+var lr_iz: f64 = 0.0
+var lr_drawn: i64 = 0
+var lr_clipped: i64 = 0
+var lr_pixels: i64 = 0
+
+fn lr_o_x(i: i64): f64 {
+    if (i == 0) {
+        return lr_o0x
+    }
+    if (i == 1) {
+        return lr_o1x
+    }
+    return lr_o2x
+}
+
+fn lr_o_y(i: i64): f64 {
+    if (i == 0) {
+        return lr_o0y
+    }
+    if (i == 1) {
+        return lr_o1y
+    }
+    return lr_o2y
+}
+
+fn lr_o_z(i: i64): f64 {
+    if (i == 0) {
+        return lr_o0z
+    }
+    if (i == 1) {
+        return lr_o1z
+    }
+    return lr_o2z
+}
+
+fn lr_t_from_o(k: i64, i: i64) {
+    if (k == 0) {
+        lr_t0x = lr_o_x(i)
+        lr_t0y = lr_o_y(i)
+        lr_t0z = lr_o_z(i)
+        return
+    }
+    if (k == 1) {
+        lr_t1x = lr_o_x(i)
+        lr_t1y = lr_o_y(i)
+        lr_t1z = lr_o_z(i)
+        return
+    }
+    lr_t2x = lr_o_x(i)
+    lr_t2y = lr_o_y(i)
+    lr_t2z = lr_o_z(i)
+}
+
+// Intersection of edge o[i] -> o[j] with the near plane, into lr_t[k].
+fn lr_t_from_isect(k: i64, i: i64, j: i64) {
+    val za = lr_o_z(i)
+    val zb = lr_o_z(j)
+    val t = (R3D_MESH_NEAR - za) / (zb - za)
+    val x = lr_o_x(i) + (lr_o_x(j) - lr_o_x(i)) * t
+    val y = lr_o_y(i) + (lr_o_y(j) - lr_o_y(i)) * t
+    if (k == 0) {
+        lr_t0x = x
+        lr_t0y = y
+        lr_t0z = R3D_MESH_NEAR
+        return
+    }
+    if (k == 1) {
+        lr_t1x = x
+        lr_t1y = y
+        lr_t1z = R3D_MESH_NEAR
+        return
+    }
+    lr_t2x = x
+    lr_t2y = y
+    lr_t2z = R3D_MESH_NEAR
+}
+
+// World point -> camera space (x right, y up from eye, z depth) into lr_ix/iy/iz.
+fn lr_to_cam(wx: f64, wy: f64, wz: f64): i64 {
+    val rel_x = wx - R3dCam.pos_x
+    val rel_y = wy - R3dCam.pos_y
+    val det = R3dCam.plane_x * R3dCam.dir_y - R3dCam.dir_x * R3dCam.plane_y
+    if (det == 0.0) {
+        return 0
+    }
+    val inv = 1.0 / det
+    lr_ix = inv * (R3dCam.dir_y * rel_x - R3dCam.dir_x * rel_y)
+    lr_iz = inv * (0.0 - R3dCam.plane_y * rel_x + R3dCam.plane_x * rel_y)
+    lr_iy = wz - r3d_eye_z
+    return 1
+}
+
+// Fill lr_t0..t2 (camera space, all z >= near), two-sided, z-buffered.
+fn lr_fill(pixels: *byte, argb: i64) {
+    val fb_w = r3d_softmesh_fb_w
+    val fb_h = r3d_softmesh_fb_h
+    val fwf = fb_w as f64
+    val fhf = fb_h as f64
+    val horizon = fhf / 2.0 + R3dCam.pitch
+    val half_w = fwf / 2.0
+    val ax = half_w * (1.0 + lr_t0x / lr_t0z)
+    val ay = horizon - lr_t0y * fhf / lr_t0z
+    val bx = half_w * (1.0 + lr_t1x / lr_t1z)
+    val by = horizon - lr_t1y * fhf / lr_t1z
+    val cx = half_w * (1.0 + lr_t2x / lr_t2z)
+    val cy = horizon - lr_t2y * fhf / lr_t2z
+    var area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+    if (area > 0.0 - 0.0001 && area < 0.0001) {
+        return
+    }
+    var sgn = 1.0
+    if (area < 0.0) {
+        sgn = 0.0 - 1.0
+        area = 0.0 - area
+    }
+    var minx = r3d_f_to_i(r3d_softmesh_f_min(ax, r3d_softmesh_f_min(bx, cx)))
+    var maxx = r3d_f_to_i(r3d_softmesh_f_max(ax, r3d_softmesh_f_max(bx, cx)))
+    var miny = r3d_f_to_i(r3d_softmesh_f_min(ay, r3d_softmesh_f_min(by, cy)))
+    var maxy = r3d_f_to_i(r3d_softmesh_f_max(ay, r3d_softmesh_f_max(by, cy)))
+    if (minx < 0) {
+        minx = 0
+    }
+    if (miny < 0) {
+        miny = 0
+    }
+    if (maxx >= fb_w) {
+        maxx = fb_w - 1
+    }
+    if (maxy >= fb_h) {
+        maxy = fb_h - 1
+    }
+    if (minx > maxx || miny > maxy) {
+        return
+    }
+    val inv_a = 1.0 / lr_t0z
+    val inv_b = 1.0 / lr_t1z
+    val inv_c = 1.0 / lr_t2z
+    lr_drawn = lr_drawn + 1
+    var y = miny
+    while (y <= maxy) {
+        val py = (y as f64) + 0.5
+        var x = minx
+        while (x <= maxx) {
+            val px = (x as f64) + 0.5
+            val w0 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * sgn
+            val w1 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * sgn
+            val w2 = ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) * sgn
+            if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) {
+                val inv_z = (w0 * inv_a + w1 * inv_b + w2 * inv_c) / area
+                if (inv_z > 0.0) {
+                    val zi = r3d_depth_from_dist(1.0 / inv_z)
+                    if (zi < r3d_zbuf_get(x, y)) {
+                        r3d_zbuf_put(x, y, zi)
+                        tex_poke32(pixels, (y * fb_w + x) * 4, argb)
+                        lr_pixels = lr_pixels + 1
+                    }
+                }
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
+
+// Clip lr_o0..o2 (camera space) to the near plane and fill the 0..2 resulting triangles.
+fn lr_clip_fill(pixels: *byte, argb: i64) {
+    var inside: i64 = 0
+    var first_in: i64 = 0
+    var first_out: i64 = 0
+    var i: i64 = 0
+    while (i < 3) {
+        if (lr_o_z(i) >= R3D_MESH_NEAR) {
+            inside = inside + 1
+            first_in = i
+        } else {
+            first_out = i
+        }
+        i = i + 1
+    }
+    if (inside == 0) {
+        return
+    }
+    if (inside == 3) {
+        lr_t_from_o(0, 0)
+        lr_t_from_o(1, 1)
+        lr_t_from_o(2, 2)
+        lr_fill(pixels, argb)
+        return
+    }
+    lr_clipped = lr_clipped + 1
+    if (inside == 1) {
+        val r1 = (first_in + 1) % 3
+        val r2 = (first_in + 2) % 3
+        lr_t_from_o(0, first_in)
+        lr_t_from_isect(1, first_in, r1)
+        lr_t_from_isect(2, first_in, r2)
+        lr_fill(pixels, argb)
+        return
+    }
+    val r0 = (first_out + 1) % 3
+    val r1 = (first_out + 2) % 3
+    lr_t_from_o(0, r0)
+    lr_t_from_o(1, r1)
+    lr_t_from_isect(2, r1, first_out)
+    lr_fill(pixels, argb)
+    lr_t_from_o(0, r0)
+    lr_t_from_isect(1, r1, first_out)
+    lr_t_from_isect(2, first_out, r0)
+    lr_fill(pixels, argb)
+}
+
+/** `r3d_level_drawn` @return triangles that reached the fill stage in the last `r3d_level_draw`. */
+fn r3d_level_drawn(): i64 {
+    return lr_drawn
+}
+
+/** `r3d_level_clipped` @return triangles clipped by the near plane in the last draw. */
+fn r3d_level_clipped(): i64 {
+    return lr_clipped
+}
+
+/** `r3d_level_pixels` @return pixels written in the last draw. */
+fn r3d_level_pixels(): i64 {
+    return lr_pixels
+}
+
+fn lr_shade(kind: i64, face: i64, wz: f64, nx: f64, ny: f64, nz: f64): i64 {
+    r3d_mesh_flat_argb = TileKinds.argb(kind)
+    var argb = r3d_flat_shade_from_normal(nx, ny, nz)
+    // Slabs seen from below are ceilings: darken so floor / ceiling read apart.
+    if (face == LM_FACE_SLAB && r3d_eye_z < wz) {
+        val r = (((argb >> 16) & 255) * 6) / 10
+        val g = (((argb >> 8) & 255) * 6) / 10
+        val b = ((argb & 255) * 6) / 10
+        argb = ARGB_OPAQUE + (r << 16) + (g << 8) + b
+    }
+    return argb
+}
+
+/**
+ * `r3d_level_draw` rasterize the current `LevelMesh` into `pixels` (ARGB, `fb_w` x `fb_h`).
+ * The caller clears the framebuffer (sky / floor fill); this clears and fills the Z buffer.
+ * @param pixels framebuffer @param fb_w width @param fb_h height @return triangles drawn.
+ */
+fn r3d_level_draw(pixels: *byte, fb_w: i64, fb_h: i64): i64 {
+    r3d_softmesh_fb_w = fb_w
+    r3d_softmesh_fb_h = fb_h
+    if (r3d_zbuf_init(fb_w, fb_h) == 0) {
+        return 0
+    }
+    r3d_zbuf_clear()
+    lr_drawn = 0
+    lr_clipped = 0
+    lr_pixels = 0
+    val n = LevelMesh.count()
+    var t: i64 = 0
+    while (t < n) {
+        val wax = LevelMesh.coord(t, 0)
+        val way = LevelMesh.coord(t, 1)
+        val waz = LevelMesh.coord(t, 2)
+        val wbx = LevelMesh.coord(t, 3)
+        val wby = LevelMesh.coord(t, 4)
+        val wbz = LevelMesh.coord(t, 5)
+        val wcx = LevelMesh.coord(t, 6)
+        val wcy = LevelMesh.coord(t, 7)
+        val wcz = LevelMesh.coord(t, 8)
+        val e1x = wbx - wax
+        val e1y = wby - way
+        val e1z = wbz - waz
+        val e2x = wcx - wax
+        val e2y = wcy - way
+        val e2z = wcz - waz
+        val nx = e1y * e2z - e1z * e2y
+        val ny = e1z * e2x - e1x * e2z
+        val nz = e1x * e2y - e1y * e2x
+        val argb = lr_shade(LevelMesh.kind_of(t), LevelMesh.face_of(t), waz, nx, ny, nz)
+        if (lr_to_cam(wax, way, waz) != 0) {
+            lr_o0x = lr_ix
+            lr_o0y = lr_iy
+            lr_o0z = lr_iz
+            lr_to_cam(wbx, wby, wbz)
+            lr_o1x = lr_ix
+            lr_o1y = lr_iy
+            lr_o1z = lr_iz
+            lr_to_cam(wcx, wcy, wcz)
+            lr_o2x = lr_ix
+            lr_o2y = lr_iy
+            lr_o2z = lr_iz
+            lr_clip_fill(pixels, argb)
+        }
+        t = t + 1
+    }
+    return lr_drawn
+}

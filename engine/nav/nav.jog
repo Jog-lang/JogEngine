@@ -1,10 +1,13 @@
 // Avatar / camera navigation (JOG-256).
-// Package: engine.nav — WASD pose on the floor plane + r3d camera bind.
+// Package: engine.nav — WASD pose + feet z (gravity, jump, fall respawn) + r3d camera bind.
 //
 // Offline M5: move intent from engine.input actions (MOVE_*/STRAFE_*), not raw
 // scancodes. Demo binds keys via Input.bind; Nav.step reads Input.down_get while
 // INPUT_MODE_PLAY. phys_try_move_circle resolves. Floor plane (x,y) matches
 // physics and r3d; Transform3 stores (x, height=0, y_floor).
+// Multi-floor: Nav owns feet z / vz / grounded; phys_char_step (cm_char_*) resolves walking,
+// step-up, gravity and jump against the level mesh. eye_z is the eye height above the feet.
+// Falling below kill_z respawns at the spawn pose (Nav.set_spawn / Nav.respawn).
 // View basis: dir + plane (FOV half-width NAV_DEFAULT_PLANE); yaw via Nav.rotate_yaw
 // (sign chosen by engine.look); pitch stored here, applied in r3d_bind_camera.
 // Demos skip Nav.step while mapui is open. Replaceable: NavController.
@@ -21,6 +24,10 @@ val NAV_DEFAULT_SPEED: f64 = 3.0
 val NAV_DEFAULT_RADIUS: f64 = 0.25
 val NAV_DEFAULT_PLANE: f64 = 0.66
 val NAV_EYE_Z: f64 = 0.5
+val NAV_DEFAULT_HEIGHT: f64 = 1.0
+val NAV_DEFAULT_STEP_H: f64 = 0.35
+val NAV_DEFAULT_GRAVITY: f64 = 16.0
+val NAV_DEFAULT_KILL_Z: f64 = -6.0
 
 // Package singleton floor pose (JOG-266). Move bits come from engine.input.
 /** object `Nav`. */
@@ -36,6 +43,21 @@ object Nav {
     radius: f64
     plane_scale: f64
     eye_z: f64
+    z: f64
+    vz: f64
+    grounded: i64
+    height: f64
+    step_h: f64
+    gravity: f64
+    jump_v: f64
+    kill_z: f64
+    spawn_x: f64
+    spawn_y: f64
+    spawn_z: f64
+    spawn_dx: f64
+    spawn_dy: f64
+    respawn_count: i64
+    jump_count: i64
     ready: i64
     step_count: i64
     move_frames: i64
@@ -61,6 +83,21 @@ fn Nav.init(x: f64, y: f64, dir_x: f64, dir_y: f64): i64 {
     Nav.dir_y = dir_y
     Nav.plane_scale = NAV_DEFAULT_PLANE
     Nav.eye_z = NAV_EYE_Z
+    Nav.z = 0.0
+    Nav.vz = 0.0
+    Nav.grounded = 0
+    Nav.height = NAV_DEFAULT_HEIGHT
+    Nav.step_h = NAV_DEFAULT_STEP_H
+    Nav.gravity = NAV_DEFAULT_GRAVITY
+    Nav.jump_v = 0.0
+    Nav.kill_z = NAV_DEFAULT_KILL_Z
+    Nav.spawn_x = x
+    Nav.spawn_y = y
+    Nav.spawn_z = 0.0
+    Nav.spawn_dx = dir_x
+    Nav.spawn_dy = dir_y
+    Nav.respawn_count = 0
+    Nav.jump_count = 0
     // Plane perpendicular to dir (same handedness as r3d / raycaster default).
     Nav.plane_x = 0.0 - dir_y * Nav.plane_scale
     Nav.plane_y = dir_x * Nav.plane_scale
@@ -116,7 +153,92 @@ fn Nav.set_plane_scale(scale: f64) {
     Nav.plane_y = Nav.dir_x * Nav.plane_scale
 }
 
-/** `Nav.set_eye_z` @param z. */
+/** `Nav.set_body` capsule height (feet to head) and max step-up height. @param height @param step_h. */
+fn Nav.set_body(height: f64, step_h: f64) {
+    Nav.height = height
+    Nav.step_h = step_h
+}
+
+/**
+ * `Nav.set_jump` jump tuning: gravity (units/s²) and apex height above the take-off point.
+ * Launch speed = sqrt(2 * gravity * apex); apex <= 0 disables jumping.
+ * @param gravity @param apex.
+ */
+fn Nav.set_jump(gravity: f64, apex: f64) {
+    if (gravity > 0.1) {
+        Nav.gravity = gravity
+    }
+    if (apex > 0.0) {
+        Nav.jump_v = sqrt(2.0 * Nav.gravity * apex)
+    } else {
+        Nav.jump_v = 0.0
+    }
+}
+
+/** `Nav.set_kill_z` feet z below which the avatar respawns. @param z. */
+fn Nav.set_kill_z(z: f64) {
+    Nav.kill_z = z
+}
+
+/** `Nav.set_spawn` respawn pose (feet z + facing). @param x @param y @param z @param dir_x @param dir_y. */
+fn Nav.set_spawn(x: f64, y: f64, z: f64, dir_x: f64, dir_y: f64) {
+    Nav.spawn_x = x
+    Nav.spawn_y = y
+    Nav.spawn_z = z
+    Nav.spawn_dx = dir_x
+    Nav.spawn_dy = dir_y
+}
+
+/** `Nav.respawn` teleport to the spawn pose, clear vertical velocity, count it. */
+fn Nav.respawn() {
+    Nav.set_pose(Nav.spawn_x, Nav.spawn_y, Nav.spawn_dx, Nav.spawn_dy)
+    Nav.z = Nav.spawn_z
+    Nav.vz = 0.0
+    Nav.grounded = 0
+    Nav.respawn_count = Nav.respawn_count + 1
+}
+
+/** `Nav.set_z` feet height (clears vertical velocity). @param z. */
+fn Nav.set_z(z: f64) {
+    Nav.z = z
+    Nav.vz = 0.0
+    Nav.grounded = 0
+}
+
+/** `Nav.z_get` @return feet z. */
+fn Nav.z_get(): f64 {
+    return Nav.z
+}
+
+/** `Nav.vz_get` @return vertical velocity. */
+fn Nav.vz_get(): f64 {
+    return Nav.vz
+}
+
+/** `Nav.grounded_get` @return 1 when standing on the level. */
+fn Nav.grounded_get(): i64 {
+    return Nav.grounded
+}
+
+/** `Nav.respawns` @return times the avatar fell out of the world. */
+fn Nav.respawns(): i64 {
+    return Nav.respawn_count
+}
+
+/** `Nav.jumps` @return jumps started. */
+fn Nav.jumps(): i64 {
+    return Nav.jump_count
+}
+
+/** `Nav.floor_of` @param floor_h height of one floor @return floor index under the feet (clamped >= 0). */
+fn Nav.floor_of(floor_h: f64): i64 {
+    if (floor_h <= 0.001 || Nav.z < 0.0) {
+        return 0
+    }
+    return ((Nav.z + 0.05) / floor_h) as i64
+}
+
+/** `Nav.set_eye_z` eye height above the feet. @param z. */
 fn Nav.set_eye_z(z: f64) {
     Nav.eye_z = z
 }
@@ -310,12 +432,25 @@ fn Nav.step(s: *Scene, dt: f64) {
     }
     if (mx != 0.0 || my != 0.0) {
         Nav.move_frames = Nav.move_frames + 1
-        val hit = phys_try_move_circle(s, Nav.x, Nav.y, Nav.radius, mx, my)
-        Nav.x = phys_out_pos_x()
-        Nav.y = phys_out_pos_y()
-        if (hit != 0) {
-            Nav.wall_hits = Nav.wall_hits + 1
+    }
+    phys_char_params(Nav.radius, Nav.height, Nav.step_h, Nav.gravity)
+    phys_char_place(Nav.x, Nav.y, Nav.z, Nav.vz, Nav.grounded)
+    if (Input.consume_pressed(ACTION_JUMP) != 0 && Nav.jump_v > 0.0) {
+        if (phys_char_jump(Nav.jump_v) != 0) {
+            Nav.jump_count = Nav.jump_count + 1
         }
+    }
+    val hit = phys_char_step(s, mx, my, dt)
+    Nav.x = phys_out_pos_x()
+    Nav.y = phys_out_pos_y()
+    Nav.z = phys_out_pos_z()
+    Nav.vz = phys_out_vz()
+    Nav.grounded = phys_out_grounded()
+    if (hit != 0) {
+        Nav.wall_hits = Nav.wall_hits + 1
+    }
+    if (Nav.z < Nav.kill_z) {
+        Nav.respawn()
     }
     Nav.bind_camera()
 }
@@ -324,7 +459,7 @@ fn Nav.step(s: *Scene, dt: f64) {
 /** `Nav.bind_camera`. */
 fn Nav.bind_camera() {
     r3d_bind_camera(Nav.x, Nav.y, Nav.dir_x, Nav.dir_y, Nav.plane_x, Nav.plane_y, Nav.pitch)
-    r3d_bind_eye_z(Nav.eye_z)
+    r3d_bind_eye_z(Nav.z + Nav.eye_z)
 }
 
 // Sync floor pose into World Transform3 as (x, height=0, y_floor); yaw unused (0).

@@ -108,6 +108,34 @@ fn sdl_shell_ok(shell: *SdlShell): i64 {
     return shell.ready
 }
 
+/** Raw SDL window pointer for SDL_GPU ClaimWindow (null if shell not ready). */
+fn sdl_shell_window_ptr(shell: *SdlShell): *byte {
+    if (shell == null || shell.ready == 0) {
+        return null
+    }
+    return shell.win.raw_ptr()
+}
+
+// Window-only shell for GPU ClaimWindow (no Renderer — unsuitable with soft present).
+fn sdl_shell_open_gpu(title: str, win_w: i32, win_h: i32): SdlShell {
+    var shell = sdl_shell_empty()
+    if (win_w < 1 || win_h < 1) {
+        return shell
+    }
+    val (win, win_err) = CreateWindow(title, win_w, win_h, WindowFlag.Resizable)
+    if (win_err != null || !win.ok()) {
+        return shell
+    }
+    shell.win = win
+    shell.win_w = win_w
+    shell.win_h = win_h
+    shell.fb_w = win_w
+    shell.fb_h = win_h
+    shell.mouse_lock = 0
+    shell.ready = 1
+    return shell
+}
+
 // Upload soft ARGB fb (or clear-only when pixels empty/null ptr) and present.
 fn sdl_shell_present(shell: *SdlShell, pixels: []u8, clear_r: u8, clear_g: u8, clear_b: u8, clear_a: u8) {
     if (shell == null || shell.ready == 0) {
@@ -152,8 +180,13 @@ fn sdl_shell_close(shell: *SdlShell) {
     }
     if (shell.ready != 0) {
         shell.win.set_relative_mouse(false)
-        shell.tex.destroy()
-        shell.ren.destroy()
+        // GPU-only shells never create Renderer/Texture (ok() is false).
+        if (shell.tex.ok()) {
+            shell.tex.destroy()
+        }
+        if (shell.ren.ok()) {
+            shell.ren.destroy()
+        }
         shell.win.destroy()
     }
     shell.ready = 0
@@ -204,6 +237,15 @@ fn *SdlPlatform.poll_events() {
         }
         if (kind == EventTypeId.KeyUp) {
             bus_push_key(self.ev.scancode() as i64, 0)
+        }
+        if (kind == EventTypeId.MouseWheel) {
+            val wy = self.ev.wheel_y()
+            if (wy > 0.0) {
+                bus_push_wheel(1)
+            }
+            if (wy < 0.0) {
+                bus_push_wheel(0 - 1)
+            }
         }
         if (kind == EventTypeId.MouseButtonDown || kind == EventTypeId.MouseButtonUp) {
             var down: i64 = 0
