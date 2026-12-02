@@ -295,3 +295,12 @@ Content replaceability: demos own grids via `level_load` / `level_seed_room` / J
 11. Loop: `app_frame` → `sdl_shell_sync_mouse` → `sdl_shell_present`
 
 See package file headers under `engine/*/…jog` for public API notes that match this map.
+
+
+## Floors, tile kinds and jump
+
+- `engine.level`: `TileKinds` is a generic registry (id, name, vertical profile, colour, has_floor); `Scene` is multi-layer (per-cell kind + rotation per floor); `LevelMesh` is the triangle soup built from it and shared by the CPU raster, the GPU upload and the collision BVH. The engine does not know any kind by name.
+- `engine.physics` / `engine.nav`: the mesh character controller adds gravity, step-up, jump (`Input.consume_pressed(ACTION_JUMP)`, apex fraction configurable), a kill plane and spawn respawn.
+- `engine.mapui`: floor selection (`MapUi.wheel`), generic palette (`palette_add` / `palette_select`, automatic erase entry), `rotate`, `click`.
+- The example (`examples/hybrid_demo/floors.jog`) registers Wall, Half wall, Slope and Hole, seeds three floors and owns the rules (a slope needs a Hole above its high half).
+- The runtime bump heap is 16 MiB (level mesh + BVH SoA need about 2.3 MB).

@@ -21,3 +21,25 @@ JOGENGINE_PRESENT=vulkan ./out/hybrid_demo
 ```
 
 Expect `hybrid_demo smoke ok` (CPU oracle) and `hybrid_demo GPU smoke ok` (Vulkan wall meshes). Solid tiles become indexed unit cubes via `r3d_gpu_upload_walls_from_scene`.
+
+## Floors, kinds, jump (multi-floor feature set)
+
+The demo registers three floors (each one wall height above the last; floors double as ceilings) and four tile kinds in `floors.jog`:
+
+| Kind | Meaning |
+| --- | --- |
+| Wall | Full wall-height block |
+| Half wall | Half wall height; jump onto it from the ground |
+| Slope | Real ramp mesh in the collision BVH; climbs one floor over one tile; 4 orientations |
+| Hole | Empty floor tile; the player falls to the next solid floor below, or respawns at spawn if there is none |
+
+The engine only knows a generic tile-kind registry (`TileKinds`), a layered `Scene`, `LevelMesh` and the mesh character controller; the hybrid-specific kinds and seed live in the demo.
+
+A slope needs a Hole in the floor directly above its high half, otherwise the ceiling blocks the climb.
+
+Controls:
+
+- 3D: WASD + mouse look; **SPACE** jumps (apex about 0.55 of wall height; direction is the WASD held at press, air control afterwards).
+- Map (**M**): mouse wheel changes the viewed/edited floor (only that floor is shown); click places the selected kind; palette on the right (Wall, Half wall, Slope, Hole, erase); **R** or right-click rotates the slope before placing. Edits are in memory only.
+
+Smokes (`floors_smoke.jog`) cover the registry, jump apex, half-wall block and jump, both ramps, hole falls, void respawn and palette/wheel/rotate edits.
