@@ -1,0 +1,821 @@
+// hybrid_demo infinite Levels: World/Objects → Level → Scene tiles (JOG-298).
+// Per-Level std.arena (unload = release). Resident window ±3. BSP for Levels ≥2.
+// Level 1 keeps authored hybrid multi-layer seed; generated Levels use floors=1 + Floor/Wall.
+
+import std.mem
+import std.arena as arenas
+import std.bytes
+import jog_engine.engine.scene
+import jog_engine.engine.level
+import jog_engine.engine.objects
+import jog_engine.engine.world
+
+val DUNGEON_WINDOW: i64 = 3
+val DUNGEON_SLOT_CAP: i64 = 8
+val DUNGEON_MAP_W: i64 = 16
+val DUNGEON_MAP_H: i64 = 16
+val DUNGEON_CUBE_CAP: i64 = 32
+val DUNGEON_ARENA_CHUNK: usize = 65536
+val DUNGEON_BSP_MIN: i64 = 5
+val DUNGEON_BSP_GUTTER: i64 = 1
+// Tip `size(T)` under-reports some structs (Friction) — over-allocate LevelSlot storage.
+val DUNGEON_SLOT_BYTES: i64 = 8192
+
+/** One resident Level: Scene + Object markers + stairs cells (arena is parallel). */
+struct LevelSlot {
+    index: i64
+    seed: i64
+    obj_id: i64
+    stairs_obj: i64
+    stairs_tx: i64
+    stairs_ty: i64
+    stairs_up_tx: i64
+    stairs_up_ty: i64
+    arena_live: i64
+    scene: Scene
+}
+
+// Arenas live as package vars — embedding Arena inside a heap LevelSlot SIGSEGVs on release (Friction).
+var dungeon_ar0: arenas.Arena
+var dungeon_ar1: arenas.Arena
+var dungeon_ar2: arenas.Arena
+var dungeon_ar3: arenas.Arena
+var dungeon_ar4: arenas.Arena
+var dungeon_ar5: arenas.Arena
+var dungeon_ar6: arenas.Arena
+var dungeon_ar7: arenas.Arena
+
+object Dungeon {
+    world_seed: i64
+    active: i64
+    world_root: i64
+    slots: *byte
+    n_resident: i64
+}
+
+fn dungeon_arena_ptr(si: i64): *arenas.Arena {
+    if (si == 0) {
+        return &dungeon_ar0
+    }
+    if (si == 1) {
+        return &dungeon_ar1
+    }
+    if (si == 2) {
+        return &dungeon_ar2
+    }
+    if (si == 3) {
+        return &dungeon_ar3
+    }
+    if (si == 4) {
+        return &dungeon_ar4
+    }
+    if (si == 5) {
+        return &dungeon_ar5
+    }
+    if (si == 6) {
+        return &dungeon_ar6
+    }
+    return &dungeon_ar7
+}
+
+fn dungeon_arena_init(si: i64) {
+    if (si == 0) {
+        dungeon_ar0 = arenas.init(DUNGEON_ARENA_CHUNK)
+        return
+    }
+    if (si == 1) {
+        dungeon_ar1 = arenas.init(DUNGEON_ARENA_CHUNK)
+        return
+    }
+    if (si == 2) {
+        dungeon_ar2 = arenas.init(DUNGEON_ARENA_CHUNK)
+        return
+    }
+    if (si == 3) {
+        dungeon_ar3 = arenas.init(DUNGEON_ARENA_CHUNK)
+        return
+    }
+    if (si == 4) {
+        dungeon_ar4 = arenas.init(DUNGEON_ARENA_CHUNK)
+        return
+    }
+    if (si == 5) {
+        dungeon_ar5 = arenas.init(DUNGEON_ARENA_CHUNK)
+        return
+    }
+    if (si == 6) {
+        dungeon_ar6 = arenas.init(DUNGEON_ARENA_CHUNK)
+        return
+    }
+    dungeon_ar7 = arenas.init(DUNGEON_ARENA_CHUNK)
+}
+
+fn dungeon_arena_alloc(si: i64, n: i64): *byte {
+    if (n <= 0) {
+        return null
+    }
+    // Value-receiver Arena.alloc (tip: *Arena / Allocator iface alloc SIGSEGVs — Friction).
+    if (si == 0) {
+        val (raw, err) = dungeon_ar0.alloc(n as usize, 1)
+        if (err != null) {
+            return null
+        }
+        return raw.ptr as *byte
+    }
+    if (si == 1) {
+        val (raw, err) = dungeon_ar1.alloc(n as usize, 1)
+        if (err != null) {
+            return null
+        }
+        return raw.ptr as *byte
+    }
+    if (si == 2) {
+        val (raw, err) = dungeon_ar2.alloc(n as usize, 1)
+        if (err != null) {
+            return null
+        }
+        return raw.ptr as *byte
+    }
+    if (si == 3) {
+        val (raw, err) = dungeon_ar3.alloc(n as usize, 1)
+        if (err != null) {
+            return null
+        }
+        return raw.ptr as *byte
+    }
+    if (si == 4) {
+        val (raw, err) = dungeon_ar4.alloc(n as usize, 1)
+        if (err != null) {
+            return null
+        }
+        return raw.ptr as *byte
+    }
+    if (si == 5) {
+        val (raw, err) = dungeon_ar5.alloc(n as usize, 1)
+        if (err != null) {
+            return null
+        }
+        return raw.ptr as *byte
+    }
+    if (si == 6) {
+        val (raw, err) = dungeon_ar6.alloc(n as usize, 1)
+        if (err != null) {
+            return null
+        }
+        return raw.ptr as *byte
+    }
+    val (raw, err) = dungeon_ar7.alloc(n as usize, 1)
+    if (err != null) {
+        return null
+    }
+    return raw.ptr as *byte
+}
+
+/** Init Scene buffers from the slot's package Arena (value-receiver alloc + Scene.attach_from). */
+fn dungeon_scene_init_a(si: i64, s: *Scene, floors: i64): i64 {
+    val cells = DUNGEON_MAP_W * DUNGEON_MAP_H * floors
+    SceneAttach.tiles = dungeon_arena_alloc(si, cells)
+    SceneAttach.rots = dungeon_arena_alloc(si, cells)
+    SceneAttach.cube_x = dungeon_arena_alloc(si, DUNGEON_CUBE_CAP * 8)
+    SceneAttach.cube_y = dungeon_arena_alloc(si, DUNGEON_CUBE_CAP * 8)
+    SceneAttach.cube_z = dungeon_arena_alloc(si, DUNGEON_CUBE_CAP * 8)
+    SceneAttach.cube_kind = dungeon_arena_alloc(si, DUNGEON_CUBE_CAP * 8)
+    return s.attach_from(DUNGEON_MAP_W, DUNGEON_MAP_H, floors, DUNGEON_CUBE_CAP)
+}
+
+fn dungeon_poke64(p: *byte, i: i64, v: i64) {
+    bytes.write_u64_le(p, i * 8, v)
+}
+
+fn dungeon_peek64(p: *byte, i: i64): i64 {
+    return bytes.read_u64_le(p, i * 8)
+}
+
+fn dungeon_mix_seed(world_seed: i64, level_index: i64): i64 {
+    var x = world_seed + level_index * 0x9E3779B9
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    if (x == 0) {
+        return 0xA5A5A5A5
+    }
+    return x
+}
+
+fn dungeon_rng(state: *byte): i64 {
+    var s = dungeon_peek64(state, 0)
+    s = s * 1103515245 + 12345
+    dungeon_poke64(state, 0, s)
+    var out = s / 65536
+    if (out < 0) {
+        out = 0 - out
+    }
+    return out & 32767
+}
+
+fn dungeon_rng_range(state: *byte, lo: i64, hi: i64): i64 {
+    if (hi <= lo) {
+        return lo
+    }
+    return lo + dungeon_rng(state) % (hi - lo + 1)
+}
+
+fn dungeon_slot_at(i: i64): *LevelSlot {
+    if (Dungeon.slots == null || i < 0 || i >= DUNGEON_SLOT_CAP) {
+        return null
+    }
+    return dungeon_peek64(Dungeon.slots, i) as *LevelSlot
+}
+
+fn dungeon_find_index(level_index: i64): i64 {
+    var i: i64 = 0
+    while (i < DUNGEON_SLOT_CAP) {
+        val slot = dungeon_slot_at(i)
+        if (slot != null && slot.index == level_index) {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+fn dungeon_find_free(): i64 {
+    var i: i64 = 0
+    while (i < DUNGEON_SLOT_CAP) {
+        val slot = dungeon_slot_at(i)
+        if (slot != null && slot.index == 0) {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+/** `Dungeon.resident_count` @return number of live Level slots. */
+fn Dungeon.resident_count(): i64 {
+    return Dungeon.n_resident
+}
+
+/** `Dungeon.active_index` @return current Level index (>=1), or 0 before init. */
+fn Dungeon.active_index(): i64 {
+    return Dungeon.active
+}
+
+/** `Dungeon.active_scene` @return Scene of the active Level, or null. */
+fn Dungeon.active_scene(): *Scene {
+    val si = dungeon_find_index(Dungeon.active)
+    if (si < 0) {
+        return null
+    }
+    val slot = dungeon_slot_at(si)
+    if (slot == null) {
+        return null
+    }
+    return &slot.scene
+}
+
+/** `Dungeon.slot_for` @param level_index @return LevelSlot or null when not resident. */
+fn Dungeon.slot_for(level_index: i64): *LevelSlot {
+    val si = dungeon_find_index(level_index)
+    if (si < 0) {
+        return null
+    }
+    return dungeon_slot_at(si)
+}
+
+fn dungeon_carve_room(s: *Scene, x0: i64, y0: i64, x1: i64, y1: i64) {
+    var y = y0
+    while (y <= y1) {
+        var x = x0
+        while (x <= x1) {
+            level_set_kind(s, x, y, 0, LEVEL_TILE_FLOOR, 0)
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
+
+fn dungeon_carve_h(s: *Scene, x0: i64, x1: i64, y: i64) {
+    var a = x0
+    var b = x1
+    if (b < a) {
+        val t = a
+        a = b
+        b = t
+    }
+    var x = a
+    while (x <= b) {
+        level_set_kind(s, x, y, 0, LEVEL_TILE_FLOOR, 0)
+        x = x + 1
+    }
+}
+
+fn dungeon_carve_v(s: *Scene, y0: i64, y1: i64, x: i64) {
+    var a = y0
+    var b = y1
+    if (b < a) {
+        val t = a
+        a = b
+        b = t
+    }
+    var y = a
+    while (y <= b) {
+        level_set_kind(s, x, y, 0, LEVEL_TILE_FLOOR, 0)
+        y = y + 1
+    }
+}
+
+fn dungeon_carve_l(s: *Scene, ax: i64, ay: i64, bx: i64, by: i64) {
+    dungeon_carve_h(s, ax, bx, ay)
+    dungeon_carve_v(s, ay, by, bx)
+}
+
+fn dungeon_fill_walls(s: *Scene) {
+    val w = s.map_w_get()
+    val h = s.map_h_get()
+    var y: i64 = 0
+    while (y < h) {
+        var x: i64 = 0
+        while (x < w) {
+            level_set_kind(s, x, y, 0, LEVEL_TILE_WALL, 0)
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
+
+// BSP leaf rooms: parallel SoA — x0,y0,x1,y1,cx,cy (process bump scratch).
+val BSP_ROOM_CAP: i64 = 16
+
+fn dungeon_bsp_partition(rng: *byte, x0: i64, y0: i64, x1: i64, y1: i64, depth: i64, rx0: *byte, ry0: *byte, rx1: *byte, ry1: *byte, rcx: *byte, rcy: *byte, count: *byte) {
+    val n = dungeon_peek64(count, 0)
+    if (n >= BSP_ROOM_CAP) {
+        return
+    }
+    val w = x1 - x0 + 1
+    val h = y1 - y0 + 1
+    var can_h = 0
+    var can_v = 0
+    if (depth < 5 && h >= DUNGEON_BSP_MIN * 2 + 1) {
+        can_h = 1
+    }
+    if (depth < 5 && w >= DUNGEON_BSP_MIN * 2 + 1) {
+        can_v = 1
+    }
+    if (can_h != 0 || can_v != 0) {
+        var horiz = can_h
+        if (can_h != 0 && can_v != 0) {
+            if (h > w) {
+                horiz = 1
+            } else {
+                if (w > h) {
+                    horiz = 0
+                } else {
+                    horiz = dungeon_rng(rng) & 1
+                }
+            }
+        }
+        if (horiz != 0) {
+            val mid = dungeon_rng_range(rng, y0 + DUNGEON_BSP_MIN, y1 - DUNGEON_BSP_MIN)
+            dungeon_bsp_partition(rng, x0, y0, x1, mid - 1, depth + 1, rx0, ry0, rx1, ry1, rcx, rcy, count)
+            dungeon_bsp_partition(rng, x0, mid + 1, x1, y1, depth + 1, rx0, ry0, rx1, ry1, rcx, rcy, count)
+            return
+        }
+        val mid = dungeon_rng_range(rng, x0 + DUNGEON_BSP_MIN, x1 - DUNGEON_BSP_MIN)
+        dungeon_bsp_partition(rng, x0, y0, mid - 1, y1, depth + 1, rx0, ry0, rx1, ry1, rcx, rcy, count)
+        dungeon_bsp_partition(rng, mid + 1, y0, x1, y1, depth + 1, rx0, ry0, rx1, ry1, rcx, rcy, count)
+        return
+    }
+    // Leaf → place a room with gutter.
+    val gi = DUNGEON_BSP_GUTTER
+    var a0 = x0 + gi
+    var b0 = y0 + gi
+    var a1 = x1 - gi
+    var b1 = y1 - gi
+    if (a1 <= a0) {
+        a0 = x0
+        a1 = x1
+    }
+    if (b1 <= b0) {
+        b0 = y0
+        b1 = y1
+    }
+    if (a1 > a0 + 1) {
+        val wa = dungeon_rng_range(rng, 2, a1 - a0)
+        a0 = dungeon_rng_range(rng, a0, a1 - wa)
+        a1 = a0 + wa
+    }
+    if (b1 > b0 + 1) {
+        val ha = dungeon_rng_range(rng, 2, b1 - b0)
+        b0 = dungeon_rng_range(rng, b0, b1 - ha)
+        b1 = b0 + ha
+    }
+    val idx = dungeon_peek64(count, 0)
+    dungeon_poke64(rx0, idx, a0)
+    dungeon_poke64(ry0, idx, b0)
+    dungeon_poke64(rx1, idx, a1)
+    dungeon_poke64(ry1, idx, b1)
+    dungeon_poke64(rcx, idx, (a0 + a1) / 2)
+    dungeon_poke64(rcy, idx, (b0 + b1) / 2)
+    dungeon_poke64(count, 0, idx + 1)
+}
+
+/**
+ * `dungeon_generate_bsp` fill a single-layer Scene with Wall + Floor rooms/corridors.
+ * Stairs down/up written into `stair` as i64[4]: down_x, down_y, up_x, up_y.
+ */
+fn dungeon_generate_bsp(s: *Scene, level_index: i64, seed: i64, stair: *byte): i64 {
+    if (s.ok() == 0 || stair == null) {
+        return 0
+    }
+    dungeon_fill_walls(s)
+    val rng_state = alloc(8)
+    if (rng_state == null) {
+        return 0
+    }
+    dungeon_poke64(rng_state, 0, seed)
+    val rx0 = alloc(BSP_ROOM_CAP * 8)
+    val ry0 = alloc(BSP_ROOM_CAP * 8)
+    val rx1 = alloc(BSP_ROOM_CAP * 8)
+    val ry1 = alloc(BSP_ROOM_CAP * 8)
+    val rcx = alloc(BSP_ROOM_CAP * 8)
+    val rcy = alloc(BSP_ROOM_CAP * 8)
+    val count_box = alloc(8)
+    if (rx0 == null || ry0 == null || rx1 == null || ry1 == null || rcx == null || rcy == null || count_box == null) {
+        return 0
+    }
+    dungeon_poke64(count_box, 0, 0)
+    dungeon_bsp_partition(rng_state, 1, 1, DUNGEON_MAP_W - 2, DUNGEON_MAP_H - 2, 0, rx0, ry0, rx1, ry1, rcx, rcy, count_box)
+    val count = dungeon_peek64(count_box, 0)
+    if (count <= 0) {
+        // Degenerate: carve a single room so the Level is walkable.
+        dungeon_carve_room(s, 2, 2, DUNGEON_MAP_W - 3, DUNGEON_MAP_H - 3)
+        dungeon_poke64(stair, 0, DUNGEON_MAP_W - 4)
+        dungeon_poke64(stair, 1, DUNGEON_MAP_H - 4)
+        dungeon_poke64(stair, 2, 3)
+        dungeon_poke64(stair, 3, 3)
+        level_sync_applied(s)
+        return 1
+    }
+    var i: i64 = 0
+    while (i < count) {
+        dungeon_carve_room(s, dungeon_peek64(rx0, i), dungeon_peek64(ry0, i), dungeon_peek64(rx1, i), dungeon_peek64(ry1, i))
+        i = i + 1
+    }
+    i = 0
+    while (i + 1 < count) {
+        dungeon_carve_l(s, dungeon_peek64(rcx, i), dungeon_peek64(rcy, i), dungeon_peek64(rcx, i + 1), dungeon_peek64(rcy, i + 1))
+        i = i + 1
+    }
+    val up_x = dungeon_peek64(rcx, 0)
+    val up_y = dungeon_peek64(rcy, 0)
+    var down_i = count - 1
+    var down_x = dungeon_peek64(rcx, down_i)
+    var down_y = dungeon_peek64(rcy, down_i)
+    if (up_x == down_x && up_y == down_y && count > 1) {
+        down_x = dungeon_peek64(rcx, 1)
+        down_y = dungeon_peek64(rcy, 1)
+    }
+    level_set_kind(s, up_x, up_y, 0, LEVEL_TILE_FLOOR, 0)
+    level_set_kind(s, down_x, down_y, 0, LEVEL_TILE_FLOOR, 0)
+    if (TileKinds.count() > HYBRID_KIND_HALF) {
+        val hx = dungeon_peek64(rx0, 0) + 1
+        val hy = dungeon_peek64(ry0, 0) + 1
+        if ((hx != up_x || hy != up_y) && (hx != down_x || hy != down_y)) {
+            level_set_kind(s, hx, hy, 0, HYBRID_KIND_HALF, 0)
+        }
+    }
+    dungeon_poke64(stair, 0, down_x)
+    dungeon_poke64(stair, 1, down_y)
+    dungeon_poke64(stair, 2, up_x)
+    dungeon_poke64(stair, 3, up_y)
+    // level_index reserved for future difficulty scaling
+    if (level_index < 0) {
+        return 0
+    }
+    level_sync_applied(s)
+    return 1
+}
+
+fn dungeon_make_name(dest: *byte, prefix: *byte, level_index: i64) {
+    var i: i64 = 0
+    while (i < 16) {
+        val c = (prefix[i] as i64) & 255
+        dest[i] = c
+        if (c == 0) {
+            break
+        }
+        i = i + 1
+    }
+    // Append decimal level_index (small).
+    var n = level_index
+    if (n < 0) {
+        n = 0
+    }
+    var digits: i64 = 0
+    var tmp = n
+    if (tmp == 0) {
+        digits = 1
+    }
+    while (tmp > 0) {
+        digits = digits + 1
+        tmp = tmp / 10
+    }
+    var j = digits
+    while (j > 0) {
+        dest[i + j - 1] = 48 + (n % 10)
+        n = n / 10
+        j = j - 1
+    }
+    dest[i + digits] = 0
+}
+
+fn dungeon_unload_slot(si: i64) {
+    val slot = dungeon_slot_at(si)
+    if (slot == null || slot.index == 0) {
+        return
+    }
+    if (slot.stairs_obj >= 0) {
+        Objects.destroy(slot.stairs_obj)
+        slot.stairs_obj = 0 - 1
+    }
+    if (slot.obj_id >= 0) {
+        Objects.destroy(slot.obj_id)
+        slot.obj_id = 0 - 1
+    }
+    if (slot.arena_live != 0) {
+        val ap = dungeon_arena_ptr(si)
+        ap.release()
+        slot.arena_live = 0
+    }
+    slot.scene.detach_buffers()
+    slot.index = 0
+    slot.seed = 0
+    slot.stairs_tx = 0
+    slot.stairs_ty = 0
+    slot.stairs_up_tx = 0
+    slot.stairs_up_ty = 0
+    if (Dungeon.n_resident > 0) {
+        Dungeon.n_resident = Dungeon.n_resident - 1
+    }
+}
+
+fn dungeon_load_into(si: i64, level_index: i64, world: *World): i64 {
+    val slot = dungeon_slot_at(si)
+    if (slot == null || level_index < 1) {
+        return 0
+    }
+    slot.index = level_index
+    slot.seed = dungeon_mix_seed(Dungeon.world_seed, level_index)
+    dungeon_arena_init(si)
+    slot.arena_live = 1
+    slot.scene = scene_empty()
+    var floors: i64 = 1
+    if (level_index == 1) {
+        floors = HYBRID_FLOORS
+    }
+    if (dungeon_scene_init_a(si, &slot.scene, floors) == 0) {
+        dungeon_arena_ptr(si).release()
+        slot.arena_live = 0
+        slot.index = 0
+        return 0
+    }
+    if (world != null) {
+        slot.scene.bind_world(world)
+    }
+    if (level_index == 1) {
+        if (hybrid_seed_scene(&slot.scene) == 0) {
+            slot.index = 0
+            return 0
+        }
+        slot.stairs_tx = 14
+        slot.stairs_ty = 14
+        slot.stairs_up_tx = 1
+        slot.stairs_up_ty = 1
+    } else {
+        val stair = alloc(32)
+        if (stair == null) {
+            slot.index = 0
+            return 0
+        }
+        if (dungeon_generate_bsp(&slot.scene, level_index, slot.seed, stair) == 0) {
+            slot.index = 0
+            return 0
+        }
+        slot.stairs_tx = dungeon_peek64(stair, 0)
+        slot.stairs_ty = dungeon_peek64(stair, 1)
+        slot.stairs_up_tx = dungeon_peek64(stair, 2)
+        slot.stairs_up_ty = dungeon_peek64(stair, 3)
+    }
+    slot.obj_id = Objects.create(c"level")
+    slot.stairs_obj = Objects.create(c"stairs_dn")
+    if (slot.obj_id >= 0 && Dungeon.world_root >= 0) {
+        Objects.add_child(Dungeon.world_root, slot.obj_id)
+    }
+    if (slot.stairs_obj >= 0 && slot.obj_id >= 0) {
+        Objects.add_child(slot.obj_id, slot.stairs_obj)
+    }
+    slot.arena_live = 0
+    Dungeon.n_resident = Dungeon.n_resident + 1
+    return 1
+}
+
+/**
+ * `Dungeon.init` allocate LevelSlot pool, Objects world_root, load Level 1.
+ * @param world_seed @param world_root Object id (-1 to create) @param world optional bind @return 1 on ok.
+ */
+fn Dungeon.init(world_seed: i64, world_root: i64, world: *World): i64 {
+    Dungeon.world_seed = world_seed
+    Dungeon.active = 0
+    Dungeon.n_resident = 0
+    Dungeon.slots = alloc(DUNGEON_SLOT_CAP * 8)
+    if (Dungeon.slots == null) {
+        return 0
+    }
+    var i: i64 = 0
+    while (i < DUNGEON_SLOT_CAP) {
+        val raw = alloc(DUNGEON_SLOT_BYTES)
+        if (raw == null) {
+            return 0
+        }
+        val slot = raw as *LevelSlot
+        slot.index = 0
+        slot.seed = 0
+        slot.obj_id = 0 - 1
+        slot.stairs_obj = 0 - 1
+        slot.stairs_tx = 0
+        slot.stairs_ty = 0
+        slot.stairs_up_tx = 0
+        slot.stairs_up_ty = 0
+        slot.arena_live = 0
+        slot.scene = scene_empty()
+        dungeon_poke64(Dungeon.slots, i, raw as i64)
+        i = i + 1
+    }
+    var root = world_root
+    if (root < 0) {
+        root = Objects.create(c"world")
+        if (root < 0) {
+            return 0
+        }
+    }
+    Dungeon.world_root = root
+    if (Dungeon.ensure(1, world) == 0) {
+        return 0
+    }
+    Dungeon.active = 1
+    return 1
+}
+
+/** `Dungeon.ensure` load level_index into a free slot when missing. @param level_index @param world @return 1 on ok. */
+fn Dungeon.ensure(level_index: i64, world: *World): i64 {
+    if (level_index < 1) {
+        return 0
+    }
+    if (dungeon_find_index(level_index) >= 0) {
+        return 1
+    }
+    val free = dungeon_find_free()
+    if (free < 0) {
+        return 0
+    }
+    return dungeon_load_into(free, level_index, world)
+}
+
+/** `Dungeon.sync_window` ensure [active±W] resident and unload outsiders. @param active @param world @return 1 on ok. */
+fn Dungeon.sync_window(active: i64, world: *World): i64 {
+    if (active < 1) {
+        return 0
+    }
+    var lo = active - DUNGEON_WINDOW
+    if (lo < 1) {
+        lo = 1
+    }
+    val hi = active + DUNGEON_WINDOW
+    var idx = lo
+    while (idx <= hi) {
+        if (Dungeon.ensure(idx, world) == 0) {
+            return 0
+        }
+        idx = idx + 1
+    }
+    var si: i64 = 0
+    while (si < DUNGEON_SLOT_CAP) {
+        val slot = dungeon_slot_at(si)
+        if (slot != null && slot.index != 0) {
+            if (slot.index < lo || slot.index > hi) {
+                dungeon_unload_slot(si)
+            }
+        }
+        si = si + 1
+    }
+    Dungeon.active = active
+    return 1
+}
+
+/**
+ * `Dungeon.descend` move active → active+1 (generate below, sync window).
+ * @param world @return new active index or -1.
+ */
+fn Dungeon.descend(world: *World): i64 {
+    val next = Dungeon.active + 1
+    if (Dungeon.sync_window(next, world) == 0) {
+        return 0 - 1
+    }
+    return Dungeon.active
+}
+
+/**
+ * `Dungeon.ascend` move active → active-1 when possible (regen if needed).
+ * @param world @return new active index or -1.
+ */
+fn Dungeon.ascend(world: *World): i64 {
+    if (Dungeon.active <= 1) {
+        return Dungeon.active
+    }
+    val next = Dungeon.active - 1
+    if (Dungeon.sync_window(next, world) == 0) {
+        return 0 - 1
+    }
+    return Dungeon.active
+}
+
+/**
+ * `smoke_dungeon_window` prove Level arenas, ±3 window, BSP Levels, deterministic revisit.
+ * Uses a sibling Object tree under `world_root` (does not replace the demo's play Scene).
+ * @param world @param world_root Objects id @return 1 on ok.
+ */
+fn smoke_dungeon_window(world: *World, world_root: i64): i64 {
+    if (Dungeon.init(42, world_root, world) == 0) {
+        return 0
+    }
+    if (Dungeon.active_index() != 1 || Dungeon.resident_count() != 1) {
+        return 0
+    }
+    val s1 = Dungeon.slot_for(1)
+    if (s1 == null || s1.scene.floors_get() != HYBRID_FLOORS) {
+        return 0
+    }
+    if (s1.obj_id < 0 || Objects.alive_of(s1.obj_id) == 0) {
+        return 0
+    }
+    if (s1.stairs_obj < 0 || Objects.parent_of(s1.stairs_obj) != s1.obj_id) {
+        return 0
+    }
+    // Descend deep enough that Level 1 falls outside [active−3, active+3].
+    if (Dungeon.sync_window(5, world) == 0) {
+        return 0
+    }
+    if (Dungeon.active_index() != 5) {
+        return 0
+    }
+    if (Dungeon.slot_for(1) != null) {
+        return 0
+    }
+    if (Dungeon.resident_count() > 7 || Dungeon.resident_count() < 1) {
+        return 0
+    }
+    val s5 = Dungeon.slot_for(5)
+    if (s5 == null || s5.scene.ok() == 0 || s5.scene.floors_get() != 1) {
+        return 0
+    }
+    if (s5.scene.get_tile(s5.stairs_tx, s5.stairs_ty) != LEVEL_TILE_FLOOR) {
+        return 0
+    }
+    if (s5.scene.get_tile(s5.stairs_up_tx, s5.stairs_up_ty) != LEVEL_TILE_FLOOR) {
+        return 0
+    }
+    val down_x = s5.stairs_tx
+    val down_y = s5.stairs_ty
+    val seed5 = s5.seed
+    // Climb toward the surface — Level 1 regenerates inside the window.
+    if (Dungeon.sync_window(2, world) == 0) {
+        return 0
+    }
+    val s1b = Dungeon.slot_for(1)
+    if (s1b == null || s1b.stairs_tx != 14 || s1b.stairs_ty != 14) {
+        return 0
+    }
+    if (s1b.scene.floors_get() != HYBRID_FLOORS) {
+        return 0
+    }
+    // Revisit Level 5 — same seed and stair cells (deterministic BSP).
+    if (Dungeon.sync_window(5, world) == 0) {
+        return 0
+    }
+    val s5b = Dungeon.slot_for(5)
+    if (s5b == null || s5b.seed != seed5) {
+        return 0
+    }
+    if (s5b.stairs_tx != down_x || s5b.stairs_ty != down_y) {
+        return 0
+    }
+    // Shrink window back to Level 1 — Level 5 unloads via arena.release.
+    if (Dungeon.sync_window(1, world) == 0) {
+        return 0
+    }
+    if (Dungeon.slot_for(5) != null || Dungeon.slot_for(1) == null) {
+        return 0
+    }
+    return 1
+}
