@@ -25,10 +25,14 @@ val HYBRID_ROT_SOUTH: i64 = 1
 val HYBRID_ROT_WEST: i64 = 2
 val HYBRID_ROT_NORTH: i64 = 3
 
-/** `hybrid_register_kinds` fill the engine TileKinds registry with this demo's four kinds. @return 1 on success. */
+/** `hybrid_register_kinds` fill the engine TileKinds registry with this demo's kinds. @return 1 on success.
+ * After clear: 0=Empty→Hole, 1=Floor (walkable open for BSP Levels), then Wall/Half/Slope. */
 fn hybrid_register_kinds(): i64 {
     TileKinds.clear()
     TileKinds.set_name(LEVEL_TILE_EMPTY, c"Hole")
+    // Floor (1) kept as walkable open for infinite BSP Levels; Hole is void / ramp clearance.
+    TileKinds.set_floor(LEVEL_TILE_FLOOR, 1)
+    TileKinds.set_color(LEVEL_TILE_FLOOR, 0xFF3A3A44)
     val wall = TileKinds.add(c"Wall")
     val half = TileKinds.add(c"Half wall")
     val slope = TileKinds.add(c"Slope")

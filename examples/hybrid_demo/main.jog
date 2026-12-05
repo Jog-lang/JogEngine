@@ -1578,6 +1578,10 @@ fn main() {
         if (smoke_floors_edit(&scene) == 0) {
             panic("hybrid_demo floor edit/palette failed\n")
         }
+        // JOG-298: Level arenas + ±3 window + BSP descend/revisit (sibling Object tree).
+        if (smoke_dungeon_window(&world, root_obj) == 0) {
+            panic("hybrid_demo dungeon window/BSP/arena failed\n")
+        }
         // M3/S3 after mutate so (4,4) wall is in the saved blob.
         if (smoke_level_blob(&scene) == 0) {
             panic("hybrid_demo level blob save/load failed\n")

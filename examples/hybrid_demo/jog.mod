@@ -6,6 +6,7 @@ root main.jog
 source seed.jog
 source floors.jog
 source floors_smoke.jog
+source levels.jog
 require jog_engine ../..
 # Needs jog_sdl 0.1.6 (Scancode.M/R, mouse buttons + wheel) — scripts/pack-deps.sh.
 require jog_sdl ../../deps/jog_sdl-0.1.6.jogz

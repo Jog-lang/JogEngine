@@ -35,6 +35,8 @@ The demo registers three floors (each one wall height above the last; floors dou
 
 The engine only knows a generic tile-kind registry (`TileKinds`), a layered `Scene`, `LevelMesh` and the mesh character controller; the hybrid-specific kinds and seed live in the demo.
 
+**Infinite Levels (JOG-298):** `levels.jog` hosts a `Dungeon` directory — each Level owns a `std.arena` + `Scene` (authored multi-layer Level 1; BSP Floor/Wall Levels ≥2). Stairs down are Object markers + cell coords. Resident window ±3 (max 7); unload uses `arena.release()`. Seed = world seed + level index (deterministic revisit). Smoke: `smoke_dungeon_window` under `JOGENGINE_HYBRID_SMOKE=1`.
+
 A slope needs a Hole in the floor directly above its high half, otherwise the ceiling blocks the climb.
 
 Controls:
