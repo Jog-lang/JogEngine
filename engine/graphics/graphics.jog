@@ -279,7 +279,7 @@ fn Gfx.draw_level_cpu(s: *Scene) {
     Gfx.walls_drawn = Gfx.walls_drawn + Gfx.level_tris
 }
 
-// 3D walls: GPU indexed mesh when Vulkan+device ready, else CPU DDA + soft cubes.
+// 3D walls: LevelMesh GPU when ready, else CPU LevelMesh raster or DDA + soft cubes.
 /** `Gfx.present_3d_walls` @param s. */
 fn Gfx.present_3d_walls(s: *Scene) {
     if (Gfx.level_mesh != 0) {
@@ -294,15 +294,6 @@ fn Gfx.present_3d_walls(s: *Scene) {
         }
         Gfx.draw_level_cpu(s)
         return
-    }
-    if (Gfx.backend_kind == GFX_BACKEND_VULKAN && r3d_gpu_ready() != 0) {
-        r3d_gpu_sync_walls(s)
-        if (r3d_gpu_mesh_ready_flag() != 0) {
-            if (r3d_gpu_present() != 0) {
-                Gfx.walls_drawn = Gfx.walls_drawn + wall_mesh_cell_count()
-                return
-            }
-        }
     }
     Gfx.clear_depth()
     Gfx.dda_walls(s)

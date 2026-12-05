@@ -17,6 +17,7 @@ import jog_sdl.sdl
 import jog_engine.engine.core
 import jog_engine.engine.world
 import jog_engine.engine.app
+import jog_engine.engine.objects
 import jog_engine.engine.fs
 import jog_engine.engine.platform_sdl
 import jog_engine.engine.scene
@@ -1314,6 +1315,30 @@ fn main() {
     if (Gfx.init(FB_W, FB_H) == 0) {
         panic("hybrid_demo gfx_init failed\n")
     }
+    // Prop cubes: Wavefront OBJ (no hardcoded verts). Load before L2 mesh smokes reuse Mesh.
+    if (r3d_softmesh_load_prop_obj(c"content/meshes/prop_cube.obj" as *byte) == 0) {
+        panic("hybrid_demo prop_cube.obj load failed\n")
+    }
+    if (Objects.init() == 0) {
+        panic("hybrid_demo Objects.init failed\n")
+    }
+    val root_obj = Objects.create(c"hybrid_root")
+    if (root_obj < 0) {
+        panic("hybrid_demo Objects.create root failed\n")
+    }
+    val walls_obj = Objects.create(c"walls")
+    if (walls_obj < 0) {
+        panic("hybrid_demo Objects.create walls failed\n")
+    }
+    if (Objects.add_child(root_obj, walls_obj) == 0) {
+        panic("hybrid_demo Objects.add_child failed\n")
+    }
+    // Ambient + directional + character glow (GPU path; CPU mirrors defaults).
+    r3d_gpu_set_ambient(0.16, 0.16, 0.2)
+    r3d_gpu_set_light_dir(0.35, 0.65, 0.4)
+    r3d_gpu_set_light_color(0.9, 0.85, 0.75)
+    r3d_gpu_set_glow_color(0.45, 0.7, 1.0)
+    r3d_gpu_set_character_glow(0.0, 0.0, 0.55, 0.55, 2.5)
     if (Input.init() == 0) {
         panic("hybrid_demo input_init failed\n")
     }

@@ -253,11 +253,16 @@ fn r3d_level_pixels(): i64 {
     return lr_pixels
 }
 
-fn lr_shade(kind: i64, face: i64, wz: f64, nx: f64, ny: f64, nz: f64): i64 {
+// World-point scratch for shade (≤6 args — SysV 7th-arg Friction).
+var lr_wx: f64 = 0.0
+var lr_wy: f64 = 0.0
+var lr_wz: f64 = 0.0
+
+fn lr_shade(kind: i64, face: i64, nx: f64, ny: f64, nz: f64): i64 {
     r3d_mesh_flat_argb = TileKinds.argb(kind)
-    var argb = r3d_flat_shade_from_normal(nx, ny, nz)
+    var argb = r3d_flat_shade_lit(nx, ny, nz, lr_wx, lr_wy, lr_wz)
     // Slabs seen from below are ceilings: darken so floor / ceiling read apart.
-    if (face == LM_FACE_SLAB && r3d_eye_z < wz) {
+    if (face == LM_FACE_SLAB && r3d_eye_z < lr_wz) {
         val r = (((argb >> 16) & 255) * 6) / 10
         val g = (((argb >> 8) & 255) * 6) / 10
         val b = ((argb & 255) * 6) / 10
@@ -302,7 +307,10 @@ fn r3d_level_draw(pixels: *byte, fb_w: i64, fb_h: i64): i64 {
         val nx = e1y * e2z - e1z * e2y
         val ny = e1z * e2x - e1x * e2z
         val nz = e1x * e2y - e1y * e2x
-        val argb = lr_shade(LevelMesh.kind_of(t), LevelMesh.face_of(t), waz, nx, ny, nz)
+        lr_wx = (wax + wbx + wcx) / 3.0
+        lr_wy = (way + wby + wcy) / 3.0
+        lr_wz = (waz + wbz + wcz) / 3.0
+        val argb = lr_shade(LevelMesh.kind_of(t), LevelMesh.face_of(t), nx, ny, nz)
         if (lr_to_cam(wax, way, waz) != 0) {
             lr_o0x = lr_ix
             lr_o0y = lr_iy

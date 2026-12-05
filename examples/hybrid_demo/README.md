@@ -1,8 +1,8 @@
 # hybrid_demo
 
-Tile/cube hybrid shell: bus, level, physics, WASD nav, mouse look, PresentBackend (CPU DDA or Vulkan wall meshes), and M→map click create/destroy walls. Not Dust2. Window **1280×720** (soft FB 320×180 for CPU/map overlay).
+Tile/cube hybrid shell: bus, level, physics, WASD nav, mouse look, PresentBackend (CPU DDA or Vulkan wall meshes), and M→map click create/destroy walls. Window **1280×720** (soft FB 320×180 for CPU/map overlay).
 
-Demo-owned content lives in `seed.jog` (arena + prop cubes) plus `content/` / `content.jpk` (M2/M6 assets) and `content_l3/` / `mod.jpk` (L3 DLC/mod overlay). Engine packages are configured from `main.jog` (look/nav/mapui/graphics palettes, `engine.input` action binds) — no hybrid sample map inside `engine/` (JOG-268). Uses `engine.fs`, `engine.platform_sdl`, `engine.assets` (registry + JPK1 stack + L2 debug hot-reload + L3 overlays), JLV1 level blob save/load, M5 action map (`input_bind` → nav/look/mapui), S1 audio, S2 `engine.persist` settings blobs, S4 `engine.render2d` soft-FB UI kit (panel/text/button), S5 `engine.hybrid` (`hybrid_register` + stock POLL/SIM/PRESENT slots), S6 cook (`scripts/cook-png.py` / `cook-obj.py` → content root), L1 JPF1 prefabs, and L4 `engine.world` archetype SoA (`World.spawn` / mask query). Demo assets live in `assets/` (SPIR-V + wall atlas for GPU). Engine keeps reusable mesh/GPU/collision APIs (`wall_mesh_*`, `r3d_gpu_*`, `cm_*` BVH + capsule); nav resolves via capsule-vs-mesh after `phys_rebuild`.
+Demo-owned content lives in `seed.jog` (arena + prop cubes) plus `content/` / `content.jpk` (M2/M6 assets) and `content_l3/` / `mod.jpk` (L3 DLC/mod overlay). Engine packages are configured from `main.jog` (look/nav/mapui/graphics palettes, `engine.input` action binds) — no hybrid sample map inside `engine/` (JOG-268). Uses `engine.fs`, `engine.platform_sdl`, `engine.assets` (registry + JPK1 stack + L2 debug hot-reload + L3 overlays), JLV1 level blob save/load, M5 action map (`input_bind` → nav/look/mapui), S1 audio, S2 `engine.persist` settings blobs, S4 `engine.render2d` soft-FB UI kit (panel/text/button), S5 `engine.hybrid` (`hybrid_register` + stock POLL/SIM/PRESENT slots), S6 cook (`scripts/cook-png.py` / `cook-obj.py` → content root), L1 JPF1 prefabs, and L4 `engine.world` archetype SoA (`World.spawn` / mask query). Demo assets live in `assets/` (SPIR-V + wall atlas for GPU). Prop cubes use Wavefront `content/meshes/prop_cube.obj`. Engine keeps generic `engine.objects`, `r3d_gpu_*`, `cm_*` BVH + capsule; wall kinds stay in the example.
 
 Systems overview: [`../../docs/hybrid-systems.md`](../../docs/hybrid-systems.md).
 
@@ -20,7 +20,7 @@ JOGENGINE_HYBRID_GPU_SMOKE=1 JOGENGINE_PRESENT=vulkan ./out/hybrid_demo
 JOGENGINE_PRESENT=vulkan ./out/hybrid_demo
 ```
 
-Expect `hybrid_demo smoke ok` (CPU oracle) and `hybrid_demo GPU smoke ok` (Vulkan wall meshes). Solid tiles become indexed unit cubes via `r3d_gpu_upload_walls_from_scene`.
+Expect `hybrid_demo smoke ok` (CPU oracle) and `hybrid_demo GPU smoke ok` (Vulkan wall meshes). Floors/walls/slopes/holes upload via `r3d_gpu_upload_level` (ambient + directional + character glow).
 
 ## Floors, kinds, jump (multi-floor feature set)
 

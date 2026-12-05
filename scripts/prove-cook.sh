@@ -57,7 +57,7 @@ assert (w, h) == (8, 8) and len(argb) == 12 + 8 * 8 * 4
 print(f"  meshbin nv={nv} nidx={ni}; ppm/argb 8x8 ok")
 PY
 
-# Optional: pack cooked tree as JPK1 (same path hybrid/dust2 ship uses).
+# Optional: pack cooked tree as JPK1 (same path hybrid ship uses).
 python3 "$ROOT/scripts/pack-assets.py" "$OUT1" -o "$OUT1/content.jpk"
 test -s "$OUT1/content.jpk"
 

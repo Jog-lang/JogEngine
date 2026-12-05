@@ -1,0 +1,271 @@
+// engine.objects — generic scene Object host (JOG-297).
+// Package name is `objects` because `object` is a Jog keyword (package singletons).
+// Thin parent/child tree for authored content. 2D/3D/UI/code typed splits come later;
+// this is not a Godot Node3D/MeshInstance ClassDB clone.
+//
+// Demos own what Objects mean (walls, props, markers). Engine only hosts ids,
+// parent links, names, and a visibility bit. PhaseQueue still drives frames —
+// Objects have no automatic _process.
+
+import std.bytes
+
+val OBJECT_CAP: i64 = 256
+val OBJECT_NAME_LEN: i64 = 24
+val OBJECT_CHILD_CAP: i64 = 16
+
+/** Live Object slots + parent/child links (sibling host beside Scene/World). */
+object Objects {
+    n: i64
+    parent: *byte
+    alive: *byte
+    visible: *byte
+    names: *byte
+    // Dense child lists: child_n[i] count, children[i * OBJECT_CHILD_CAP + k] = child id.
+    child_n: *byte
+    children: *byte
+}
+
+fn obj_poke64(p: *byte, i: i64, v: i64) {
+    bytes.write_u64_le(p, i * 8, v)
+}
+
+fn obj_peek64(p: *byte, i: i64): i64 {
+    return bytes.read_u64_le(p, i * 8)
+}
+
+fn obj_alloc(): i64 {
+    if (Objects.parent != null) {
+        return 1
+    }
+    Objects.parent = alloc(OBJECT_CAP * 8)
+    Objects.alive = alloc(OBJECT_CAP * 8)
+    Objects.visible = alloc(OBJECT_CAP * 8)
+    Objects.names = alloc(OBJECT_CAP * OBJECT_NAME_LEN)
+    Objects.child_n = alloc(OBJECT_CAP * 8)
+    Objects.children = alloc(OBJECT_CAP * OBJECT_CHILD_CAP * 8)
+    if (Objects.parent == null || Objects.alive == null || Objects.visible == null) {
+        return 0
+    }
+    if (Objects.names == null || Objects.child_n == null || Objects.children == null) {
+        return 0
+    }
+    Objects.n = 0
+    return 1
+}
+
+/** `Objects.init` allocate the Object table. @return 1 on ok. */
+fn Objects.init(): i64 {
+    if (obj_alloc() == 0) {
+        return 0
+    }
+    Objects.clear()
+    return 1
+}
+
+/** `Objects.clear` destroy every Object. */
+fn Objects.clear() {
+    if (Objects.alive == null) {
+        return
+    }
+    var i: i64 = 0
+    while (i < OBJECT_CAP) {
+        obj_poke64(Objects.alive, i, 0)
+        obj_poke64(Objects.parent, i, 0 - 1)
+        obj_poke64(Objects.visible, i, 1)
+        obj_poke64(Objects.child_n, i, 0)
+        Objects.names[i * OBJECT_NAME_LEN] = 0
+        i = i + 1
+    }
+    Objects.n = 0
+}
+
+/** `Objects.count` @return live Object count. */
+fn Objects.count(): i64 {
+    return Objects.n
+}
+
+fn obj_copy_name(id: i64, name: *byte) {
+    var i: i64 = 0
+    var done: i64 = 0
+    while (i < OBJECT_NAME_LEN - 1) {
+        var c: i64 = 0
+        if (done == 0 && name != null) {
+            c = (name[i] as i64) & 255
+            if (c == 0) {
+                done = 1
+            }
+        }
+        Objects.names[id * OBJECT_NAME_LEN + i] = c
+        i = i + 1
+    }
+    Objects.names[id * OBJECT_NAME_LEN + OBJECT_NAME_LEN - 1] = 0
+}
+
+/**
+ * `Objects.create` allocate a root Object (parent = -1).
+ * @param name C string (copied, truncated) @return id or -1.
+ */
+fn Objects.create(name: *byte): i64 {
+    if (obj_alloc() == 0) {
+        return 0 - 1
+    }
+    var id: i64 = 0
+    while (id < OBJECT_CAP) {
+        if (obj_peek64(Objects.alive, id) == 0) {
+            obj_poke64(Objects.alive, id, 1)
+            obj_poke64(Objects.parent, id, 0 - 1)
+            obj_poke64(Objects.visible, id, 1)
+            obj_poke64(Objects.child_n, id, 0)
+            obj_copy_name(id, name)
+            Objects.n = Objects.n + 1
+            return id
+        }
+        id = id + 1
+    }
+    return 0 - 1
+}
+
+/** `Objects.alive_of` @param id @return 1 when the slot is live. */
+fn Objects.alive_of(id: i64): i64 {
+    if (id < 0 || id >= OBJECT_CAP || Objects.alive == null) {
+        return 0
+    }
+    return obj_peek64(Objects.alive, id)
+}
+
+/** `Objects.parent_of` @param id @return parent id or -1. */
+fn Objects.parent_of(id: i64): i64 {
+    if (Objects.alive_of(id) == 0) {
+        return 0 - 1
+    }
+    return obj_peek64(Objects.parent, id)
+}
+
+/** `Objects.visible_of` @param id @return visibility bit. */
+fn Objects.visible_of(id: i64): i64 {
+    if (Objects.alive_of(id) == 0) {
+        return 0
+    }
+    return obj_peek64(Objects.visible, id)
+}
+
+/** `Objects.set_visible` @param id @param on. */
+fn Objects.set_visible(id: i64, on: i64) {
+    if (Objects.alive_of(id) == 0) {
+        return
+    }
+    var v: i64 = 0
+    if (on != 0) {
+        v = 1
+    }
+    obj_poke64(Objects.visible, id, v)
+}
+
+/** `Objects.name_ptr` @param id @return C string into the name table, or null. */
+fn Objects.name_ptr(id: i64): *byte {
+    if (Objects.alive_of(id) == 0 || Objects.names == null) {
+        return null
+    }
+    return Objects.names + id * OBJECT_NAME_LEN
+}
+
+/**
+ * `Objects.add_child` link `child` under `parent` (moves off any prior parent).
+ * @param parent @param child @return 1 on ok.
+ */
+fn Objects.add_child(parent: i64, child: i64): i64 {
+    if (Objects.alive_of(parent) == 0 || Objects.alive_of(child) == 0) {
+        return 0
+    }
+    if (parent == child) {
+        return 0
+    }
+    val old = obj_peek64(Objects.parent, child)
+    if (old == parent) {
+        return 1
+    }
+    if (old >= 0) {
+        Objects.remove_child(old, child)
+    }
+    val cn = obj_peek64(Objects.child_n, parent)
+    if (cn >= OBJECT_CHILD_CAP) {
+        return 0
+    }
+    obj_poke64(Objects.children, parent * OBJECT_CHILD_CAP + cn, child)
+    obj_poke64(Objects.child_n, parent, cn + 1)
+    obj_poke64(Objects.parent, child, parent)
+    return 1
+}
+
+/** `Objects.child_count` @param id @return number of direct children. */
+fn Objects.child_count(id: i64): i64 {
+    if (Objects.alive_of(id) == 0) {
+        return 0
+    }
+    return obj_peek64(Objects.child_n, id)
+}
+
+/** `Objects.child_at` @param id @param k @return child id or -1. */
+fn Objects.child_at(id: i64, k: i64): i64 {
+    if (Objects.alive_of(id) == 0 || k < 0) {
+        return 0 - 1
+    }
+    val cn = obj_peek64(Objects.child_n, id)
+    if (k >= cn) {
+        return 0 - 1
+    }
+    return obj_peek64(Objects.children, id * OBJECT_CHILD_CAP + k)
+}
+
+/** `Objects.remove_child` unlink one child (does not destroy it). @param parent @param child @return 1 when found. */
+fn Objects.remove_child(parent: i64, child: i64): i64 {
+    if (Objects.alive_of(parent) == 0) {
+        return 0
+    }
+    val cn = obj_peek64(Objects.child_n, parent)
+    var i: i64 = 0
+    while (i < cn) {
+        if (obj_peek64(Objects.children, parent * OBJECT_CHILD_CAP + i) == child) {
+            var j = i
+            while (j + 1 < cn) {
+                val nxt = obj_peek64(Objects.children, parent * OBJECT_CHILD_CAP + j + 1)
+                obj_poke64(Objects.children, parent * OBJECT_CHILD_CAP + j, nxt)
+                j = j + 1
+            }
+            obj_poke64(Objects.child_n, parent, cn - 1)
+            if (Objects.alive_of(child) != 0) {
+                obj_poke64(Objects.parent, child, 0 - 1)
+            }
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+/** `Objects.destroy` remove Object and reparent orphans to root (parent = -1). @param id. */
+fn Objects.destroy(id: i64) {
+    if (Objects.alive_of(id) == 0) {
+        return
+    }
+    val p = obj_peek64(Objects.parent, id)
+    if (p >= 0) {
+        Objects.remove_child(p, id)
+    }
+    val cn = obj_peek64(Objects.child_n, id)
+    var i: i64 = 0
+    while (i < cn) {
+        val c = obj_peek64(Objects.children, id * OBJECT_CHILD_CAP + i)
+        if (Objects.alive_of(c) != 0) {
+            obj_poke64(Objects.parent, c, 0 - 1)
+        }
+        i = i + 1
+    }
+    obj_poke64(Objects.child_n, id, 0)
+    obj_poke64(Objects.alive, id, 0)
+    obj_poke64(Objects.parent, id, 0 - 1)
+    Objects.names[id * OBJECT_NAME_LEN] = 0
+    if (Objects.n > 0) {
+        Objects.n = Objects.n - 1
+    }
+}
