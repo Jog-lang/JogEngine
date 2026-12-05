@@ -100,14 +100,14 @@ fn scene_empty(): Scene {
     )
 }
 
-/** `Scene.init` single-floor grid + cube slots. @param map_w @param map_h @param cube_cap @return 1 on ok. */
+/** `Scene.init` single-floor grid + cube slots (process heap). @param map_w @param map_h @param cube_cap @return 1 on ok. */
 fn *Scene.init(map_w: i64, map_h: i64, cube_cap: i64): i64 {
     return self.init_floors(map_w, map_h, 1, cube_cap)
 }
 
 /**
- * `Scene.init_floors` alloc a stacked tile grid (`floors` layers of `map_w * map_h`) + cube slots.
- * Each cell stores a kind id byte and an orientation byte (0..3, quarter turns CCW).
+ * `Scene.init_floors` alloc a stacked tile grid via bare `alloc` (process bump).
+ * Prefer `init_floors_a` with a Level `std.arena` when the Scene must unload via `arena.release`.
  * @param map_w @param map_h @param floors layer count (>= 1) @param cube_cap @return 1 on ok.
  */
 fn *Scene.init_floors(map_w: i64, map_h: i64, floors: i64, cube_cap: i64): i64 {
@@ -164,6 +164,86 @@ fn *Scene.init_floors(map_w: i64, map_h: i64, floors: i64, cube_cap: i64): i64 {
         i = i + 1
     }
     return 1
+}
+
+/** Scratch for `Scene.attach_from` — avoids >6 SysV args (Friction). */
+object SceneAttach {
+    tiles: *byte
+    rots: *byte
+    cube_x: *byte
+    cube_y: *byte
+    cube_z: *byte
+    cube_kind: *byte
+}
+
+/**
+ * `Scene.attach_from` install buffers from `SceneAttach` + dims (Level arena ownership).
+ * After `arena.release`, call `detach_buffers`.
+ * @param map_w @param map_h @param floors @param cube_cap @return 1 on ok.
+ */
+fn *Scene.attach_from(map_w: i64, map_h: i64, floors: i64, cube_cap: i64): i64 {
+    if (SceneAttach.tiles == null || SceneAttach.rots == null) {
+        return 0
+    }
+    if (SceneAttach.cube_x == null || SceneAttach.cube_y == null || SceneAttach.cube_z == null || SceneAttach.cube_kind == null) {
+        return 0
+    }
+    if (map_w <= 0 || map_h <= 0 || floors <= 0 || cube_cap <= 0) {
+        return 0
+    }
+    self.map_w = map_w
+    self.map_h = map_h
+    self.floors = floors
+    self.tiles = SceneAttach.tiles
+    self.rots = SceneAttach.rots
+    self.cube_cap = cube_cap
+    self.cube_n = 0
+    self.cube_x = SceneAttach.cube_x
+    self.cube_y = SceneAttach.cube_y
+    self.cube_z = SceneAttach.cube_z
+    self.cube_kind = SceneAttach.cube_kind
+    self.gen = 1
+    self.world = null
+    self.hooks = 0
+    self.hook_events_ud = null
+    self.hook_physics_ud = null
+    self.hook_level_ud = null
+    self.hook_graphics_ud = null
+    val cells = map_w * map_h * floors
+    var i: i64 = 0
+    while (i < cells) {
+        self.tiles[i] = SCENE_TILE_EMPTY
+        self.rots[i] = 0
+        i = i + 1
+    }
+    i = 0
+    while (i < cube_cap) {
+        scene_pokef(self.cube_x, i, 0.0)
+        scene_pokef(self.cube_y, i, 0.0)
+        scene_pokef(self.cube_z, i, 0.0)
+        scene_poke64(self.cube_kind, i, 0)
+        i = i + 1
+    }
+    return 1
+}
+
+/**
+ * `Scene.detach_buffers` null tile/cube pointers without freeing.
+ * Use after the owning Level arena was `release`d (pointers are already invalid).
+ */
+fn *Scene.detach_buffers() {
+    self.tiles = null
+    self.rots = null
+    self.cube_x = null
+    self.cube_y = null
+    self.cube_z = null
+    self.cube_kind = null
+    self.cube_n = 0
+    self.cube_cap = 0
+    self.map_w = 0
+    self.map_h = 0
+    self.floors = 0
+    self.gen = self.gen + 1
 }
 
 /** `Scene.ok` @return 1 when tile buffer + positive dims are present. */
