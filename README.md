@@ -15,13 +15,12 @@ JogEngine/
   jog.mod                 # export …/look/graphics/mapui/hybrid/…
   docs/hybrid-systems.md  # hybrid 2D/3D systems map (scene…mapui + hybrid_demo)
   engine/math/ time/ core/ world/ (L4 archetypes) app/ fs/ platform_sdl/ scene/ bus/ level/ physics/ nav/ look/
-  engine/graphics/ mapui/ hybrid/ jobs/ assets/ msg/ collision/ render2d/ (UI kit) render3d/ audio/ persist/
+  engine/objects/ graphics/ mapui/ hybrid/ jobs/ assets/ msg/ collision/ render2d/ (UI kit) render3d/ audio/ persist/
   deps/jog_sdl-*.jogz     # packed JogSDL (gitignored; scripts/pack-deps.sh)
   examples/core_loop/     # Clock/System/PhaseQueue/World/App smoke
-  examples/hybrid_demo/   # tile/cube hybrid shell (not Dust2); content/ + content.jpk
+  examples/hybrid_demo/   # tile/cube hybrid shell; content/ + meshes/ + content.jpk
   examples/raycaster/     # native 3D demo
-  examples/dust2_fps/     # OBJ soft-mesh FPS (WASD + jump)
-  examples/tilemap2d/     # Phase 2 tiles+sprites+UI
+    examples/tilemap2d/     # Phase 2 tiles+sprites+UI
   examples/raycaster-emscripten/
   scripts/                # cook-obj/png (S6), pack-assets.py (JPK1), pack-deps, assemble-dist, SDL3 helpers
   dist/                   # optional ship layout (gitignored); scripts/assemble-dist.sh
@@ -60,16 +59,6 @@ JOGENGINE_RAYCASTER_SMOKE=1 "$JOG_BUILD" run -o out/raycaster
 
 `JOGENGINE_RAYCASTER_SERIAL=1` forces serial column bands (no go pool).
 
-## Dust2 FPS
-
-```bash
-cd examples/dust2_fps
-"$JOG_BUILD" build -o out/dust2_fps
-JOGENGINE_DUST2_SMOKE=1 ./out/dust2_fps
-```
-
-CC-BY low-poly de_dust2 OBJ, CPU soft-mesh @ 320×180, AABB3 walls, gravity + Space jump. See `examples/dust2_fps/README.md` and `assets/ATTRIBUTION.md`.
-
 ## Emscripten raycaster
 
 ```bash
@@ -99,7 +88,7 @@ cd examples/hybrid_demo
 JOGENGINE_HYBRID_SMOKE=1 ./out/hybrid_demo
 ```
 
-Tile/cube level host via scene + bus + level + physics + action-map WASD nav + mouse look + PresentBackend (CPU DDA 3D / top-down 2D, Vulkan-shaped stub) + M map click-edit. Offline: `engine.fs` roots, multi-handle `engine.assets` registry (debug hot-reload), JPK1 pack stack (`content.jpk` base + optional `pack_overlay_*` DLC/mod; cook with `scripts/pack-assets.py`, ship folder via `scripts/assemble-dist.sh`), OBJ/PNG cook (`scripts/cook-obj.py` / `scripts/cook-png.py`; prove `scripts/prove-cook.sh`), JLV1 level blobs + JPF1 prefab instantiate (`engine.scene`), `engine.input` action map, `engine.audio` clip table / `AudioBackend`, `engine.persist` blobs, `engine.render2d` soft-FB UI kit, `engine.hybrid` PhaseQueue register. Three floors with Wall / Half wall / Slope / Hole tile kinds (map: wheel = floor, R / right-click = rotate, palette; 3D: SPACE jump) — see `examples/hybrid_demo/README.md`. Not Dust2. See [`docs/hybrid-systems.md`](docs/hybrid-systems.md).
+Tile/cube level host via scene + bus + level + physics + action-map WASD nav + mouse look + PresentBackend (CPU DDA 3D / top-down 2D, Vulkan-shaped stub) + M map click-edit. Offline: `engine.fs` roots, multi-handle `engine.assets` registry (debug hot-reload), JPK1 pack stack (`content.jpk` base + optional `pack_overlay_*` DLC/mod; cook with `scripts/pack-assets.py`, ship folder via `scripts/assemble-dist.sh`), OBJ/PNG cook (`scripts/cook-obj.py` / `scripts/cook-png.py`; prove `scripts/prove-cook.sh`), JLV1 level blobs + JPF1 prefab instantiate (`engine.scene`), `engine.input` action map, `engine.audio` clip table / `AudioBackend`, `engine.persist` blobs, `engine.render2d` soft-FB UI kit, `engine.hybrid` PhaseQueue register. Three floors with Wall / Half wall / Slope / Hole tile kinds (map: wheel = floor, R / right-click = rotate, palette; 3D: SPACE jump) — see `examples/hybrid_demo/README.md`. See [`docs/hybrid-systems.md`](docs/hybrid-systems.md).
 
 
 ## Library check

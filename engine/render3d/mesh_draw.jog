@@ -125,11 +125,16 @@ fn r3d_mesh_culled_count(): i64 {
     return r3d_mesh_culled
 }
 
+// CPU ambient + directional (mirrors GPU FragLight defaults).
+var r3d_cpu_amb: f64 = 0.18
+var r3d_cpu_dir_x: f64 = 0.4
+var r3d_cpu_dir_y: f64 = 0.7
+var r3d_cpu_dir_z: f64 = 0.35
+var r3d_cpu_dir_w: f64 = 0.82
+var r3d_cpu_glow_i: f64 = 0.45
+var r3d_cpu_glow_r: f64 = 2.5
+
 fn r3d_flat_shade_from_normal(nx: f64, ny: f64, nz: f64): i64 {
-    // Lambert vs light (-0.3, -0.5, 0.8)
-    val lx = 0.0 - 0.3
-    val ly = 0.0 - 0.5
-    val lz = 0.8
     val len = sqrt(nx * nx + ny * ny + nz * nz)
     if (len <= 0.0001) {
         return r3d_mesh_flat_argb
@@ -138,11 +143,11 @@ fn r3d_flat_shade_from_normal(nx: f64, ny: f64, nz: f64): i64 {
     val ndx = nx * inv
     val ndy = ny * inv
     val ndz = nz * inv
-    var ndot = ndx * lx + ndy * ly + ndz * lz
+    var ndot = ndx * r3d_cpu_dir_x + ndy * r3d_cpu_dir_y + ndz * r3d_cpu_dir_z
     if (ndot < 0.0) {
-        ndot = 0.0 - ndot
+        ndot = 0.0
     }
-    var t = 0.35 + ndot * 0.65
+    var t = r3d_cpu_amb + r3d_cpu_dir_w * ndot
     if (t > 1.0) {
         t = 1.0
     }
@@ -154,6 +159,38 @@ fn r3d_flat_shade_from_normal(nx: f64, ny: f64, nz: f64): i64 {
     val gi = (g * t) as i64
     val bi = (b * t) as i64
     return ARGB_OPAQUE + (ri << 16) + (gi << 8) + bi
+}
+
+/** `r3d_flat_shade_lit` ambient+directional+character glow at a world point. */
+fn r3d_flat_shade_lit(nx: f64, ny: f64, nz: f64, wx: f64, wy: f64, wz: f64): i64 {
+    var argb = r3d_flat_shade_from_normal(nx, ny, nz)
+    val dx = wx - R3dCam.pos_x
+    val dy = wy - R3dCam.pos_y
+    val dz = wz - r3d_eye_z
+    val dist = sqrt(dx * dx + dy * dy + dz * dz)
+    var glow = r3d_cpu_glow_i * (1.0 - dist / r3d_cpu_glow_r)
+    if (glow < 0.0) {
+        glow = 0.0
+    }
+    if (glow > 0.0) {
+        val r = ((argb >> 16) & 255) as f64
+        val g = ((argb >> 8) & 255) as f64
+        val b = (argb & 255) as f64
+        var ri = (r + (255.0 - r) * glow * 0.55) as i64
+        var gi = (g + (255.0 - g) * glow * 0.75) as i64
+        var bi = (b + (255.0 - b) * glow) as i64
+        if (ri > 255) {
+            ri = 255
+        }
+        if (gi > 255) {
+            gi = 255
+        }
+        if (bi > 255) {
+            bi = 255
+        }
+        argb = ARGB_OPAQUE + (ri << 16) + (gi << 8) + bi
+    }
+    return argb
 }
 
 fn r3d_mesh_raster_tri_z(pixels: *byte, argb: i64) {

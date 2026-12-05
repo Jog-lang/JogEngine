@@ -14,10 +14,12 @@ layout(set = 1, binding = 0) uniform VertexUniforms {
 
 layout(location = 0) out vec2 frag_uv;
 layout(location = 1) out vec3 frag_normal;
+layout(location = 2) out vec3 frag_world_pos;
 
 void main() {
     frag_uv = in_uv;
-    // Model-space normals; host can bake world normals into the buffer later.
+    // Level / meshbin positions are already world-space for hybrid.
     frag_normal = in_normal;
+    frag_world_pos = in_position;
     gl_Position = mvp * vec4(in_position, 1.0);
 }

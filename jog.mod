@@ -11,6 +11,7 @@ export engine.time
 export engine.core
 export engine.world
 export engine.app
+export engine.objects
 export engine.fs
 export engine.platform_sdl
 export engine.scene

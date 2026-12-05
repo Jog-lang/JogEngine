@@ -1,5 +1,6 @@
-// engine.render3d — soft-mesh textured cube props (CPU).
+// engine.render3d — soft-mesh textured props (CPU), geometry from Wavefront OBJ.
 
+import std.bytes
 import std.math
 import jog_engine.engine.assets
 
@@ -7,6 +8,8 @@ val R3D_MESH_NEAR: f64 = 0.05
 val R3D_MESH_EYE_Z: f64 = 0.5
 val R3D_MESH_C0: i64 = 4294912040
 val R3D_MESH_C1: i64 = 4280821980
+val R3D_PROP_VERT_CAP: i64 = 256
+val R3D_PROP_TRI_CAP: i64 = 512
 
 var r3d_softmesh_tex: *byte = null
 var r3d_softmesh_tex_w: i64 = 16
@@ -25,6 +28,135 @@ var r3d_softmesh_load_u: f64 = 0.0
 var r3d_softmesh_load_v: f64 = 0.0
 var r3d_softmesh_su: f64 = 0.0
 var r3d_softmesh_sv: f64 = 0.0
+
+// Prop mesh SoA (copied from Mesh after OBJ load — independent of Mesh singleton).
+var r3d_prop_ready: i64 = 0
+var r3d_prop_n_verts: i64 = 0
+var r3d_prop_n_tris: i64 = 0
+var r3d_prop_cx: f64 = 0.5
+var r3d_prop_cy: f64 = 0.5
+var r3d_prop_cz: f64 = 0.5
+var r3d_prop_vx: *byte = null
+var r3d_prop_vy: *byte = null
+var r3d_prop_vz: *byte = null
+var r3d_prop_vu: *byte = null
+var r3d_prop_vv: *byte = null
+var r3d_prop_i0: *byte = null
+var r3d_prop_i1: *byte = null
+var r3d_prop_i2: *byte = null
+
+fn r3d_prop_pokef(p: *byte, i: i64, v: f64) {
+    bytes.write_u64_le(p, i * 8, (v * 1000.0) as i64)
+}
+
+fn r3d_prop_peekf(p: *byte, i: i64): f64 {
+    return (bytes.read_u64_le(p, i * 8) as f64) / 1000.0
+}
+
+fn r3d_prop_pokei(p: *byte, i: i64, v: i64) {
+    bytes.write_u64_le(p, i * 8, v)
+}
+
+fn r3d_prop_peeki(p: *byte, i: i64): i64 {
+    return bytes.read_u64_le(p, i * 8)
+}
+
+fn r3d_prop_ensure(): i64 {
+    if (r3d_prop_vx != null) {
+        return 1
+    }
+    r3d_prop_vx = alloc(R3D_PROP_VERT_CAP * 8)
+    r3d_prop_vy = alloc(R3D_PROP_VERT_CAP * 8)
+    r3d_prop_vz = alloc(R3D_PROP_VERT_CAP * 8)
+    r3d_prop_vu = alloc(R3D_PROP_VERT_CAP * 8)
+    r3d_prop_vv = alloc(R3D_PROP_VERT_CAP * 8)
+    r3d_prop_i0 = alloc(R3D_PROP_TRI_CAP * 8)
+    r3d_prop_i1 = alloc(R3D_PROP_TRI_CAP * 8)
+    r3d_prop_i2 = alloc(R3D_PROP_TRI_CAP * 8)
+    if (r3d_prop_vx == null || r3d_prop_vy == null || r3d_prop_vz == null) {
+        return 0
+    }
+    if (r3d_prop_vu == null || r3d_prop_vv == null) {
+        return 0
+    }
+    if (r3d_prop_i0 == null || r3d_prop_i1 == null || r3d_prop_i2 == null) {
+        return 0
+    }
+    return 1
+}
+
+/**
+ * `r3d_softmesh_load_prop_obj` load a Wavefront OBJ into the softmesh prop buffer.
+ * Uses Mesh as a temporary parse host, then copies so later Mesh loads do not clobber props.
+ * @param path filesystem path @return 1 on ok.
+ */
+fn r3d_softmesh_load_prop_obj(path: *byte): i64 {
+    if (r3d_prop_ensure() == 0) {
+        return 0
+    }
+    if (Mesh.load_obj(path) != 0) {
+        return 0
+    }
+    val nv = Mesh.vert_count()
+    val nt = Mesh.tri_count()
+    if (nv < 3 || nt < 1 || nv > R3D_PROP_VERT_CAP || nt > R3D_PROP_TRI_CAP) {
+        return 0
+    }
+    var minx = mesh_get_vx(0)
+    var maxx = minx
+    var miny = mesh_get_vy(0)
+    var maxy = miny
+    var minz = mesh_get_vz(0)
+    var maxz = minz
+    var i: i64 = 0
+    while (i < nv) {
+        val x = mesh_get_vx(i)
+        val y = mesh_get_vy(i)
+        val z = mesh_get_vz(i)
+        r3d_prop_pokef(r3d_prop_vx, i, x)
+        r3d_prop_pokef(r3d_prop_vy, i, y)
+        r3d_prop_pokef(r3d_prop_vz, i, z)
+        r3d_prop_pokef(r3d_prop_vu, i, mesh_get_vu(i))
+        r3d_prop_pokef(r3d_prop_vv, i, mesh_get_vv(i))
+        if (x < minx) {
+            minx = x
+        }
+        if (x > maxx) {
+            maxx = x
+        }
+        if (y < miny) {
+            miny = y
+        }
+        if (y > maxy) {
+            maxy = y
+        }
+        if (z < minz) {
+            minz = z
+        }
+        if (z > maxz) {
+            maxz = z
+        }
+        i = i + 1
+    }
+    var t: i64 = 0
+    while (t < nt) {
+        r3d_prop_pokei(r3d_prop_i0, t, mesh_get_i0(t))
+        r3d_prop_pokei(r3d_prop_i1, t, mesh_get_i1(t))
+        r3d_prop_pokei(r3d_prop_i2, t, mesh_get_i2(t))
+        t = t + 1
+    }
+    r3d_prop_n_verts = nv
+    r3d_prop_n_tris = nt
+    r3d_prop_cx = (minx + maxx) * 0.5
+    r3d_prop_cy = (miny + maxy) * 0.5
+    r3d_prop_cz = (minz + maxz) * 0.5
+    r3d_prop_ready = 1
+    return 1
+}
+
+fn r3d_softmesh_prop_ready(): i64 {
+    return r3d_prop_ready
+}
 
 var r3d_proj_ok: i64 = 0
 var r3d_proj_sx: f64 = 0.0
@@ -362,42 +494,48 @@ fn r3d_softmesh_draw_quad(pixels: *byte) {
     }
 }
 
-fn r3d_softmesh_draw_cube_faces(pixels: *byte) {
+fn r3d_softmesh_draw_prop_tris(pixels: *byte) {
+    if (r3d_prop_ready == 0) {
+        return
+    }
     val h = r3d_softmesh_half
     val z0 = r3d_softmesh_z0
     val z1 = r3d_softmesh_z1
-    // Far faces roughly first (painter), then near — +X/+Y/top last-ish.
-    r3d_softmesh_set_q0(h, 0.0 - h, z0)
-    r3d_softmesh_set_q1(h, h, z0)
-    r3d_softmesh_set_q2(h, h, z1)
-    r3d_softmesh_set_q3(h, 0.0 - h, z1)
-    r3d_softmesh_draw_quad(pixels)
-    r3d_softmesh_set_q0(0.0 - h, 0.0 - h, z0)
-    r3d_softmesh_set_q1(h, 0.0 - h, z0)
-    r3d_softmesh_set_q2(h, 0.0 - h, z1)
-    r3d_softmesh_set_q3(0.0 - h, 0.0 - h, z1)
-    r3d_softmesh_draw_quad(pixels)
-    r3d_softmesh_set_q0(h, h, z0)
-    r3d_softmesh_set_q1(0.0 - h, h, z0)
-    r3d_softmesh_set_q2(0.0 - h, h, z1)
-    r3d_softmesh_set_q3(h, h, z1)
-    r3d_softmesh_draw_quad(pixels)
-    r3d_softmesh_set_q0(0.0 - h, 0.0 - h, z0)
-    r3d_softmesh_set_q1(0.0 - h, h, z0)
-    r3d_softmesh_set_q2(h, h, z0)
-    r3d_softmesh_set_q3(h, 0.0 - h, z0)
-    r3d_softmesh_draw_quad(pixels)
-    r3d_softmesh_set_q0(0.0 - h, 0.0 - h, z1)
-    r3d_softmesh_set_q1(h, 0.0 - h, z1)
-    r3d_softmesh_set_q2(h, h, z1)
-    r3d_softmesh_set_q3(0.0 - h, h, z1)
-    r3d_softmesh_draw_quad(pixels)
-    // Camera-facing -X last so it wins painter overlaps.
-    r3d_softmesh_set_q0(0.0 - h, h, z0)
-    r3d_softmesh_set_q1(0.0 - h, 0.0 - h, z0)
-    r3d_softmesh_set_q2(0.0 - h, 0.0 - h, z1)
-    r3d_softmesh_set_q3(0.0 - h, h, z1)
-    r3d_softmesh_draw_quad(pixels)
+    val sx = h / 0.5
+    val sy = h / 0.5
+    val sz = (z1 - z0) / 1.0
+    var t: i64 = 0
+    while (t < r3d_prop_n_tris) {
+        val i0 = r3d_prop_peeki(r3d_prop_i0, t)
+        val i1 = r3d_prop_peeki(r3d_prop_i1, t)
+        val i2 = r3d_prop_peeki(r3d_prop_i2, t)
+        val lx0 = (r3d_prop_peekf(r3d_prop_vx, i0) - r3d_prop_cx) * sx
+        val ly0 = (r3d_prop_peekf(r3d_prop_vy, i0) - r3d_prop_cy) * sy
+        val lz0 = z0 + (r3d_prop_peekf(r3d_prop_vz, i0) - (r3d_prop_cz - 0.5)) * sz
+        val lx1 = (r3d_prop_peekf(r3d_prop_vx, i1) - r3d_prop_cx) * sx
+        val ly1 = (r3d_prop_peekf(r3d_prop_vy, i1) - r3d_prop_cy) * sy
+        val lz1 = z0 + (r3d_prop_peekf(r3d_prop_vz, i1) - (r3d_prop_cz - 0.5)) * sz
+        val lx2 = (r3d_prop_peekf(r3d_prop_vx, i2) - r3d_prop_cx) * sx
+        val ly2 = (r3d_prop_peekf(r3d_prop_vy, i2) - r3d_prop_cy) * sy
+        val lz2 = z0 + (r3d_prop_peekf(r3d_prop_vz, i2) - (r3d_prop_cz - 0.5)) * sz
+        r3d_softmesh_world_xy(lx0, ly0)
+        r3d_softmesh_load_u = r3d_prop_peekf(r3d_prop_vu, i0)
+        r3d_softmesh_load_v = r3d_prop_peekf(r3d_prop_vv, i0)
+        if (r3d_softmesh_load_vert_a(r3d_softmesh_wx, r3d_softmesh_wy, lz0) != 0) {
+            r3d_softmesh_world_xy(lx1, ly1)
+            r3d_softmesh_load_u = r3d_prop_peekf(r3d_prop_vu, i1)
+            r3d_softmesh_load_v = r3d_prop_peekf(r3d_prop_vv, i1)
+            if (r3d_softmesh_load_vert_b(r3d_softmesh_wx, r3d_softmesh_wy, lz1) != 0) {
+                r3d_softmesh_world_xy(lx2, ly2)
+                r3d_softmesh_load_u = r3d_prop_peekf(r3d_prop_vu, i2)
+                r3d_softmesh_load_v = r3d_prop_peekf(r3d_prop_vv, i2)
+                if (r3d_softmesh_load_vert_c(r3d_softmesh_wx, r3d_softmesh_wy, lz2) != 0) {
+                    r3d_softmesh_raster_tri(pixels)
+                }
+            }
+        }
+        t = t + 1
+    }
 }
 
 fn r3d_softmesh_draw(pixels: *byte, fb_w: i64, fb_h: i64) {
@@ -409,12 +547,12 @@ fn r3d_softmesh_draw(pixels: *byte, fb_w: i64, fb_h: i64) {
     if (r3d_softmesh_tex == null) {
         return
     }
-    r3d_softmesh_draw_cube_faces(pixels)
+    r3d_softmesh_draw_prop_tris(pixels)
 }
 
-// Draw an extra textured cube prop at (cx,cy) without disturbing the primary orbit state.
+// Draw an extra textured prop at (cx,cy) without disturbing the primary orbit state.
 fn r3d_softmesh_draw_at(pixels: *byte, fb_w: i64, fb_h: i64, cx: f64, cy: f64, half: f64, spin: f64) {
-    if (r3d_softmesh_tex == null) {
+    if (r3d_softmesh_tex == null || r3d_prop_ready == 0) {
         return
     }
     val saved_cx = r3d_softmesh_cx
@@ -429,7 +567,7 @@ fn r3d_softmesh_draw_at(pixels: *byte, fb_w: i64, fb_h: i64, cx: f64, cy: f64, h
     r3d_softmesh_cy = cy
     r3d_softmesh_half = half
     r3d_softmesh_spin = spin
-    r3d_softmesh_draw_cube_faces(pixels)
+    r3d_softmesh_draw_prop_tris(pixels)
     r3d_softmesh_cx = saved_cx
     r3d_softmesh_cy = saved_cy
     r3d_softmesh_half = saved_half
