@@ -148,6 +148,6 @@ jobs:
           JOGENGINE_RAYCASTER_SMOKE: "1"
 
       - name: "Smoke: hybrid_demo (headless)"
-        run: xvfb-run -a ./out/hybrid_demo
+        run: cd examples/hybrid_demo && xvfb-run -a ../../out/hybrid_demo
         env:
           JOGENGINE_HYBRID_SMOKE: "1"

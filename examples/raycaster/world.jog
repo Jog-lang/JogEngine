@@ -121,10 +121,6 @@ fn demo_map(): *byte {
     return cells
 }
 
-fn f64_abs(v: f64): f64 {
-    return f64_abs(v)
-}
-
 // Axis-separated move into empty / open-door cells (mutates cam_pos_*).
 fn try_move(map: *byte, dx: f64, dy: f64) {
     val nx = cam_pos_x + dx
