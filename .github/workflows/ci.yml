@@ -140,16 +140,16 @@ jobs:
           "$JOG_BUILD" build examples/hybrid_demo -o out/hybrid_demo
 
       - name: "Smoke: core_loop (headless)"
-        run: timeout 90 ./out/core_loop
+        run: timeout -k 10 60 ./out/core_loop
         env:
           JOGENGINE_CORE_SMOKE: "1"
 
       - name: "Smoke: raycaster (headless)"
-        run: timeout 90 ./out/raycaster
+        run: timeout -k 10 60 ./out/raycaster
         env:
           JOGENGINE_RAYCASTER_SMOKE: "1"
 
       - name: "Smoke: hybrid_demo (headless)"
-        run: cd examples/hybrid_demo && timeout 90 ../../out/hybrid_demo
+        run: cd examples/hybrid_demo && timeout -k 10 60 ../../out/hybrid_demo
         env:
           JOGENGINE_HYBRID_SMOKE: "1"
