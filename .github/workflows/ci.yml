@@ -59,9 +59,11 @@ jobs:
         run: "$JOG_BUILD check ."
 
   smoke:
-    name: SDL3 + headless engine smokes (core/raycaster/hybrid)
+    name: SDL3 + dummy-video engine smokes (core/raycaster/hybrid)
     runs-on: ubuntu-latest
     needs: check
+    env:
+      SDL_VIDEODRIVER: dummy
     steps:
       - uses: actions/checkout@v4
 
