@@ -69,10 +69,10 @@ jobs:
         with:
           version: 0.14.1
 
-      - name: Build deps (cmake/ninja/xvfb + SDL3 X11/Wayland/audio dev)
+      - name: Build deps (cmake/ninja + SDL3 X11/Wayland/audio dev)
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build xvfb \
+          sudo apt-get install -y cmake ninja-build \
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev \
             libxinerama-dev libxkbcommon-dev libwayland-dev libasound2-dev \
             libpulse-dev libdbus-1-dev libudev-dev libxss-dev libxtst-dev \
@@ -138,16 +138,16 @@ jobs:
           "$JOG_BUILD" build examples/hybrid_demo -o out/hybrid_demo
 
       - name: "Smoke: core_loop (headless)"
-        run: xvfb-run -a ./out/core_loop
+        run: ./out/core_loop
         env:
           JOGENGINE_CORE_SMOKE: "1"
 
       - name: "Smoke: raycaster (headless)"
-        run: xvfb-run -a ./out/raycaster
+        run: ./out/raycaster
         env:
           JOGENGINE_RAYCASTER_SMOKE: "1"
 
       - name: "Smoke: hybrid_demo (headless)"
-        run: cd examples/hybrid_demo && xvfb-run -a ../../out/hybrid_demo
+        run: cd examples/hybrid_demo && ../../out/hybrid_demo
         env:
           JOGENGINE_HYBRID_SMOKE: "1"

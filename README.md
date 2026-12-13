@@ -103,4 +103,5 @@ cd /home/plague_doc/Documents/Projects/Jog/JogEngine
 `.github/workflows/ci.yml` (GitHub Actions) — fast `check` job builds JogCompiler v2 + JogBuild v2,
 packs JogSDL from a sibling checkout (`scripts/pack-deps.sh`), and runs `jog-build check .`;
 `smoke` job then fetches/builds SDL3 (cached), builds the core_loop/raycaster/hybrid_demo
-examples, and runs all three headless under `xvfb-run` (`JOGENGINE_*_SMOKE=1`).
+examples, and runs all three headless — no X server, the smokes self-terminate
+(`JOGENGINE_*_SMOKE=1`; raycaster dumps a reference frame to a ppm).
