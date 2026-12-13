@@ -16,45 +16,46 @@ jobs:
         with:
           version: 0.14.1
 
-      - name: Checkout JogCompiler v2
+      - name: Checkout JogCompiler v2 (sibling build dep)
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogCompiler
           ref: v2
-          path: ../JogCompiler
+          path: JogCompiler
 
-      - name: Checkout JogBuild v2
+      - name: Checkout JogBuild v2 (pack-capable jog-build)
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogBuild
           ref: v2
-          path: ../JogBuild
+          path: JogBuild
 
       - name: Checkout JogSDL (for pack-deps)
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogSDL
           ref: main
-          path: ../JogSDL
+          path: JogSDL
 
       - name: Build JogCompiler v2 (bindgen off)
-        working-directory: ../JogCompiler
+        working-directory: JogCompiler
         run: zig build -Dbindgen=false
 
       - name: Build JogBuild v2 (pack-capable jog-build)
-        working-directory: ../JogBuild
+        working-directory: JogBuild
         run: zig build
 
-      - name: Pack JogSDL deps (../JogSDL → deps/jog_sdl-*.jogz)
+      - name: Pack JogSDL deps (JogSDL → deps/jog_sdl-*.jogz)
         env:
-          JOG: ${{ github.workspace }}/../JogCompiler/zig-out/bin/jog
-          JOG_BUILD: ${{ github.workspace }}/../JogBuild/zig-out/bin/jog-build
+          JOG: ${{ github.workspace }}/JogCompiler/zig-out/bin/jog
+          JOG_BUILD: ${{ github.workspace }}/JogBuild/zig-out/bin/jog-build
+          JOGSDL_ROOT: ${{ github.workspace }}/JogSDL
         run: bash scripts/pack-deps.sh
 
       - name: Library check (jog_engine module)
         env:
-          JOG: ${{ github.workspace }}/../JogCompiler/zig-out/bin/jog
-          JOG_BUILD: ${{ github.workspace }}/../JogBuild/zig-out/bin/jog-build
+          JOG: ${{ github.workspace }}/JogCompiler/zig-out/bin/jog
+          JOG_BUILD: ${{ github.workspace }}/JogBuild/zig-out/bin/jog-build
         run: "$JOG_BUILD check ."
 
   smoke:
@@ -76,33 +77,33 @@ jobs:
             libxinerama-dev libxkbcommon-dev libwayland-dev libasound2-dev \
             libpulse-dev libdbus-1-dev libudev-dev
 
-      - name: Checkout JogCompiler v2
+      - name: Checkout JogCompiler v2 (sibling build dep)
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogCompiler
           ref: v2
-          path: ../JogCompiler
+          path: JogCompiler
 
-      - name: Checkout JogBuild v2
+      - name: Checkout JogBuild v2 (pack-capable jog-build)
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogBuild
           ref: v2
-          path: ../JogBuild
+          path: JogBuild
 
-      - name: Checkout JogSDL
+      - name: Checkout JogSDL (for pack-deps)
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogSDL
           ref: main
-          path: ../JogSDL
+          path: JogSDL
 
-      - name: Build JogCompiler v2
-        working-directory: ../JogCompiler
+      - name: Build JogCompiler v2 (bindgen off)
+        working-directory: JogCompiler
         run: zig build -Dbindgen=false
 
-      - name: Build JogBuild v2
-        working-directory: ../JogBuild
+      - name: Build JogBuild v2 (pack-capable jog-build)
+        working-directory: JogBuild
         run: zig build
 
       - name: Cache SDL3 vendor + prefix
@@ -120,14 +121,15 @@ jobs:
 
       - name: Pack JogSDL deps
         env:
-          JOG: ${{ github.workspace }}/../JogCompiler/zig-out/bin/jog
-          JOG_BUILD: ${{ github.workspace }}/../JogBuild/zig-out/bin/jog-build
+          JOG: ${{ github.workspace }}/JogCompiler/zig-out/bin/jog
+          JOG_BUILD: ${{ github.workspace }}/JogBuild/zig-out/bin/jog-build
+          JOGSDL_ROOT: ${{ github.workspace }}/JogSDL
         run: bash scripts/pack-deps.sh
 
       - name: Build examples
         env:
-          JOG: ${{ github.workspace }}/../JogCompiler/zig-out/bin/jog
-          JOG_BUILD: ${{ github.workspace }}/../JogBuild/zig-out/bin/jog-build
+          JOG: ${{ github.workspace }}/JogCompiler/zig-out/bin/jog
+          JOG_BUILD: ${{ github.workspace }}/JogBuild/zig-out/bin/jog-build
         run: |
           "$JOG_BUILD" build examples/core_loop -o out/core_loop
           "$JOG_BUILD" build examples/raycaster -o out/raycaster
