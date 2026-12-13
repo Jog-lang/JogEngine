@@ -75,7 +75,9 @@ jobs:
           sudo apt-get install -y cmake ninja-build xvfb \
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev \
             libxinerama-dev libxkbcommon-dev libwayland-dev libasound2-dev \
-            libpulse-dev libdbus-1-dev libudev-dev libxss-dev
+            libpulse-dev libdbus-1-dev libudev-dev libxss-dev libxtst-dev \
+            libxkbcommon-x11-dev libglvnd-dev libgl1-mesa-dev libegl1-mesa-dev \
+            libgles2-mesa-dev
 
       - name: Checkout JogCompiler v2 (sibling build dep)
         uses: actions/checkout@v4
