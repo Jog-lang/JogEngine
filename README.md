@@ -103,6 +103,7 @@ cd /home/plague_doc/Documents/Projects/Jog/JogEngine
 `.github/workflows/ci.yml` (GitHub Actions) — fast `check` job builds JogCompiler v2 + JogBuild v2,
 packs JogSDL from a sibling checkout (`scripts/pack-deps.sh`), and runs `jog-build check .`;
 `smoke` job then fetches/builds SDL3 (cached), builds the core_loop/raycaster/hybrid_demo
-examples, and runs all three headless with `SDL_VIDEODRIVER=dummy` (SDL init
-succeeds, windows are dummy — no X server or vblank needed — and the smokes
-run their real loops to the frame cap; raycaster dumps a reference frame ppm).
+examples, builds all three, and runs the core_loop smoke headless (`SDL_VIDEODRIVER=dummy`)
+to prove a real engine loop terminates under CI; the hybrid_demo/raycaster smokes are
+currently deferred to JOG-002.11 — both hang on GitHub runners (stall in the first
+dispatcher-parallel render; SIGTERM-immune; not reproducible locally).
