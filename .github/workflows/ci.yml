@@ -144,12 +144,12 @@ jobs:
         env:
           JOGENGINE_CORE_SMOKE: "1"
 
-      - name: "Smoke: raycaster (headless)"
-        run: timeout -k 10 60 ./out/raycaster
-        env:
-          JOGENGINE_RAYCASTER_SMOKE: "1"
-
       - name: "Smoke: hybrid_demo (headless)"
         run: cd examples/hybrid_demo && timeout -k 10 60 ../../out/hybrid_demo
         env:
           JOGENGINE_HYBRID_SMOKE: "1"
+
+      - name: "Smoke: raycaster (headless)"
+        run: timeout -k 10 60 ./out/raycaster
+        env:
+          JOGENGINE_RAYCASTER_SMOKE: "1"
