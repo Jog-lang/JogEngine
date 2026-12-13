@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    branches: [main, v2]
+  pull_request:
+
+jobs:
+  check:
+    name: toolchain + pack deps + library check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.14.1
+
+      - name: Checkout JogCompiler v2
+        uses: actions/checkout@v4
+        with:
+          repository: Jog-lang/JogCompiler
+          ref: v2
+          path: ../JogCompiler
+
+      - name: Checkout JogBuild v2
+        uses: actions/checkout@v4
+        with:
+          repository: Jog-lang/JogBuild
+          ref: v2
+          path: ../JogBuild
+
+      - name: Checkout JogSDL (for pack-deps)
+        uses: actions/checkout@v4
+        with:
+          repository: Jog-lang/JogSDL
+          ref: main
+          path: ../JogSDL
+
+      - name: Build JogCompiler v2 (bindgen off)
+        working-directory: ../JogCompiler
+        run: zig build -Dbindgen=false
+
+      - name: Build JogBuild v2 (pack-capable jog-build)
+        working-directory: ../JogBuild
+        run: zig build
+
+      - name: Pack JogSDL deps (../JogSDL → deps/jog_sdl-*.jogz)
+        env:
+          JOG: ${{ github.workspace }}/../JogCompiler/zig-out/bin/jog
+          JOG_BUILD: ${{ github.workspace }}/../JogBuild/zig-out/bin/jog-build
+        run: bash scripts/pack-deps.sh
+
+      - name: Library check (jog_engine module)
+        env:
+          JOG: ${{ github.workspace }}/../JogCompiler/zig-out/bin/jog
+          JOG_BUILD: ${{ github.workspace }}/../JogBuild/zig-out/bin/jog-build
+        run: "$JOG_BUILD check ."
+
+  smoke:
+    name: SDL3 + headless engine smokes (core/raycaster/hybrid)
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.14.1
+
+      - name: Build deps (cmake/ninja/xvfb + SDL3 X11/Wayland/audio dev)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build xvfb \
+            libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev \
+            libxinerama-dev libxkbcommon-dev libwayland-dev libasound2-dev \
+            libpulse-dev libdbus-1-dev libudev-dev
+
+      - name: Checkout JogCompiler v2
+        uses: actions/checkout@v4
+        with:
+          repository: Jog-lang/JogCompiler
+          ref: v2
+          path: ../JogCompiler
+
+      - name: Checkout JogBuild v2
+        uses: actions/checkout@v4
+        with:
+          repository: Jog-lang/JogBuild
+          ref: v2
+          path: ../JogBuild
+
+      - name: Checkout JogSDL
+        uses: actions/checkout@v4
+        with:
+          repository: Jog-lang/JogSDL
+          ref: main
+          path: ../JogSDL
+
+      - name: Build JogCompiler v2
+        working-directory: ../JogCompiler
+        run: zig build -Dbindgen=false
+
+      - name: Build JogBuild v2
+        working-directory: ../JogBuild
+        run: zig build
+
+      - name: Cache SDL3 vendor + prefix
+        uses: actions/cache@v4
+        with:
+          path: |
+            vendor/SDL3-3.4.18
+            prefix
+          key: sdl3-${{ runner.os }}-3.4.18
+
+      - name: Fetch + build SDL3 into prefix/
+        run: |
+          bash scripts/fetch-sdl3.sh
+          bash scripts/build-sdl3.sh
+
+      - name: Pack JogSDL deps
+        env:
+          JOG: ${{ github.workspace }}/../JogCompiler/zig-out/bin/jog
+          JOG_BUILD: ${{ github.workspace }}/../JogBuild/zig-out/bin/jog-build
+        run: bash scripts/pack-deps.sh
+
+      - name: Build examples
+        env:
+          JOG: ${{ github.workspace }}/../JogCompiler/zig-out/bin/jog
+          JOG_BUILD: ${{ github.workspace }}/../JogBuild/zig-out/bin/jog-build
+        run: |
+          "$JOG_BUILD" build examples/core_loop -o out/core_loop
+          "$JOG_BUILD" build examples/raycaster -o out/raycaster
+          "$JOG_BUILD" build examples/hybrid_demo -o out/hybrid_demo
+
+      - name: "Smoke: core_loop (headless)"
+        run: xvfb-run -a ./out/core_loop
+        env:
+          JOGENGINE_CORE_SMOKE: "1"
+
+      - name: "Smoke: raycaster (headless)"
+        run: xvfb-run -a ./out/raycaster
+        env:
+          JOGENGINE_RAYCASTER_SMOKE: "1"
+
+      - name: "Smoke: hybrid_demo (headless)"
+        run: xvfb-run -a ./out/hybrid_demo
+        env:
+          JOGENGINE_HYBRID_SMOKE: "1"

@@ -97,3 +97,10 @@ Tile/cube level host via scene + bus + level + physics + action-map WASD nav + m
 cd /home/plague_doc/Documents/Projects/Jog/JogEngine
 "$JOG_BUILD" check .
 ```
+
+## CI
+
+`.github/workflows/ci.yml` (GitHub Actions) — fast `check` job builds JogCompiler v2 + JogBuild v2,
+packs JogSDL from a sibling checkout (`scripts/pack-deps.sh`), and runs `jog-build check .`;
+`smoke` job then fetches/builds SDL3 (cached), builds the core_loop/raycaster/hybrid_demo
+examples, and runs all three headless under `xvfb-run` (`JOGENGINE_*_SMOKE=1`).
