@@ -1,0 +1,350 @@
+// JOG-003.02 — engine.render smoke.
+// CPU + forced fallback run headless in CI; the Vulkan phase is local-only
+// (runners have no GPU) and enabled with JOGENGINE_PRESENT=vulkan.
+//
+// Single-threaded, main-thread present: no go / Dispatcher / coroutines
+// (JOG-002.11 hang class on GitHub runners).
+
+import std.fs
+import std.io
+import std.os
+import jog_engine.engine.render
+
+extern {
+    fn jog_f32_bits(d: f64): u32
+}
+
+val PPM_CAP: i64 = 262144
+
+fn wants_smoke(): i64 {
+    val (v, ok) = os.env("JOGENGINE_RENDER_SMOKE")
+    if (!ok) {
+        return 0
+    }
+    if (v == "1" || v == "true") {
+        return 1
+    }
+    return 0
+}
+
+fn wants_gpu(): i64 {
+    val (v, ok) = os.env("JOGENGINE_PRESENT")
+    if (!ok) {
+        return 0
+    }
+    if (v == "gpu" || v == "vulkan") {
+        return 1
+    }
+    return 0
+}
+
+fn put_f32(buf: *byte, off: i64, v: f64) {
+    val bits = jog_f32_bits(v)
+    buf[off] = (bits & 255) as u8
+    buf[off + 1] = ((bits >> 8) & 255) as u8
+    buf[off + 2] = ((bits >> 16) & 255) as u8
+    buf[off + 3] = ((bits >> 24) & 255) as u8
+}
+
+// CPU phase: write a known ARGB pattern, present 8 times, count frames.
+fn phase_cpu(): i64 {
+    var cfg = RenderConfig(
+        title: "render_smoke",
+        win_w: 320,
+        win_h: 240,
+        fb_w: 64,
+        fb_h: 64,
+        prefer: RENDER_BACKEND_CPU,
+        debug: 0,
+        vert_spv: null,
+        frag_spv: null
+    )
+    if RenderDevice.init(&cfg) == 0 {
+        panic("render_smoke cpu init failed\n")
+    }
+    if RenderDevice.backend() != RENDER_BACKEND_CPU {
+        panic("render_smoke cpu backend mismatch\n")
+    }
+    val fb = RenderDevice.fb_ptr()
+    if fb == null {
+        panic("render_smoke cpu fb null\n")
+    }
+    val npx = RenderDevice.fb_width() * RenderDevice.fb_height()
+    var i: i64 = 0
+    while (i < npx) {
+        val argb = 4278190080 + i
+        fb[i * 4] = (argb & 255) as u8
+        fb[i * 4 + 1] = ((argb >> 8) & 255) as u8
+        fb[i * 4 + 2] = ((argb >> 16) & 255) as u8
+        fb[i * 4 + 3] = 255
+        i = i + 1
+    }
+    var f: i64 = 0
+    while (f < 8) {
+        if RenderDevice.present_fb(4278190080) == 0 {
+            panic("render_smoke cpu present failed\n")
+        }
+        f = f + 1
+    }
+    if RenderDevice.frames() != 8 {
+        panic("render_smoke cpu frame count\n")
+    }
+    print("render_smoke cpu ok\n")
+    RenderDevice.shutdown()
+    return 1
+}
+
+// Fallback phase: prefer GPU but pass null shader paths -> must land on CPU.
+fn phase_fallback(): i64 {
+    var cfg = RenderConfig(
+        title: "render_smoke",
+        win_w: 320,
+        win_h: 240,
+        fb_w: 64,
+        fb_h: 64,
+        prefer: RENDER_BACKEND_GPU,
+        debug: 0,
+        vert_spv: null,
+        frag_spv: null
+    )
+    if RenderDevice.init(&cfg) == 0 {
+        panic("render_smoke fallback init failed\n")
+    }
+    if RenderDevice.backend() != RENDER_BACKEND_CPU {
+        panic("render_smoke fallback did not select CPU\n")
+    }
+    if RenderDevice.present_fb(4278190080) == 0 {
+        panic("render_smoke fallback present failed\n")
+    }
+    print("render_smoke fallback ok\n")
+    RenderDevice.shutdown()
+    return 1
+}
+
+// File has a P6 header and at least one non-zero payload byte.
+fn ppm_ok(path: str): i64 {
+    val buf = alloc(PPM_CAP)
+    if buf == null {
+        return 0
+    }
+    val (n, rd_err) = fs.read_into(path, buf, PPM_CAP as usize)
+    if rd_err != null || (n as i64) < 16 {
+        return 0
+    }
+    var i: i64 = 15
+    while (i < (n as i64)) {
+        if buf[i] != 0 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+// True when a file can be opened for reading (1-byte probe).
+fn file_exists(path: str): i64 {
+    val b = alloc(1)
+    if b == null {
+        return 0
+    }
+    val (n, rd_err) = fs.read_into(path, b, 1)
+    if rd_err != null {
+        return 0
+    }
+    return 1
+}
+
+// GPU phase (local only): texture + triangle + uniforms + draw + readback.
+fn phase_gpu(): i64 {
+    // Shader paths resolve from the demo dir (demo convention) or the repo root.
+    var vpath: *byte = c"assets/mesh.vert.spv" as *byte
+    var fpath: *byte = c"assets/mesh.frag.spv" as *byte
+    if file_exists("assets/mesh.vert.spv") == 0 {
+        vpath = c"examples/render_smoke/assets/mesh.vert.spv" as *byte
+        fpath = c"examples/render_smoke/assets/mesh.frag.spv" as *byte
+    }
+    var cfg = RenderConfig(
+        title: "render_smoke",
+        win_w: 320,
+        win_h: 240,
+        fb_w: 64,
+        fb_h: 64,
+        prefer: RENDER_BACKEND_GPU,
+        debug: 0,
+        vert_spv: vpath,
+        frag_spv: fpath
+    )
+    if RenderDevice.init(&cfg) == 0 {
+        panic("render_smoke gpu init failed\n")
+    }
+    if RenderDevice.backend() != RENDER_BACKEND_GPU {
+        panic("render_smoke gpu backend did not select Vulkan\n")
+    }
+
+    // 4x4 RGBA checker texture (inline bytes).
+    val px = alloc(4 * 4 * 4)
+    if px == null {
+        panic("render_smoke gpu pixel alloc\n")
+    }
+    var y: i64 = 0
+    while (y < 4) {
+        var x: i64 = 0
+        while (x < 4) {
+            val off = (y * 4 + x) * 4
+            if ((x + y) % 2 == 0) {
+                px[off] = 240
+                px[off + 1] = 140
+                px[off + 2] = 40
+            } else {
+                px[off] = 30
+                px[off + 1] = 40
+                px[off + 2] = 220
+            }
+            px[off + 3] = 255
+            x = x + 1
+        }
+        y = y + 1
+    }
+    val tex = RenderDevice.upload_texture(px, 4, 4)
+    if tex == 0 {
+        panic("render_smoke gpu texture upload\n")
+    }
+
+    // Triangle: 3 verts x 32 bytes, pos3 @0 + uv2 @12 + normal3 @20
+    // (offsets are the pipeline attribute offsets the SPIR-V consumes).
+    val vb = alloc(96)
+    val ib = alloc(12)
+    if vb == null || ib == null {
+        panic("render_smoke gpu mesh alloc\n")
+    }
+    // v0: (2,-1,-1) uv(0,0) n(1,0,0)
+    put_f32(vb, 0, 2.0)
+    put_f32(vb, 4, 0.0 - 1.0)
+    put_f32(vb, 8, 0.0 - 1.0)
+    put_f32(vb, 12, 0.0)
+    put_f32(vb, 16, 0.0)
+    put_f32(vb, 20, 1.0)
+    put_f32(vb, 24, 0.0)
+    put_f32(vb, 28, 0.0)
+    // v1: (2,1,-1) uv(1,0) n(1,0,0)
+    put_f32(vb, 32, 2.0)
+    put_f32(vb, 36, 1.0)
+    put_f32(vb, 40, 0.0 - 1.0)
+    put_f32(vb, 44, 1.0)
+    put_f32(vb, 48, 0.0)
+    put_f32(vb, 52, 1.0)
+    put_f32(vb, 56, 0.0)
+    put_f32(vb, 60, 0.0)
+    // v2: (2,0,1) uv(0.5,1) n(1,0,0)
+    put_f32(vb, 64, 2.0)
+    put_f32(vb, 68, 0.0)
+    put_f32(vb, 72, 1.0)
+    put_f32(vb, 76, 0.5)
+    put_f32(vb, 80, 1.0)
+    put_f32(vb, 84, 1.0)
+    put_f32(vb, 88, 0.0)
+    put_f32(vb, 92, 0.0)
+    // indices
+    ib[0] = 0
+    ib[1] = 0
+    ib[2] = 0
+    ib[3] = 0
+    ib[4] = 1
+    ib[5] = 0
+    ib[6] = 0
+    ib[7] = 0
+    ib[8] = 2
+    ib[9] = 0
+    ib[10] = 0
+    ib[11] = 0
+    val mesh = RenderDevice.upload_mesh(vb, 96, ib, 12, 3)
+    if mesh == 0 {
+        panic("render_smoke gpu mesh upload\n")
+    }
+
+    // MVP: fixed camera at origin looking down +x, world z-up, 320x240 aspect.
+    // Mirrors r3d_gpu_write_mvp's column-major P*V with the perspective terms
+    // precomputed (fov 1.2, near 0.1, far 200).
+    val mvp = alloc(64)
+    val fl = alloc(80)
+    if mvp == null || fl == null {
+        panic("render_smoke gpu uniform alloc\n")
+    }
+    put_f32(mvp, 0, 0.0)
+    put_f32(mvp, 4, 0.0)
+    put_f32(mvp, 8, 1.00100)
+    put_f32(mvp, 12, 1.0)
+    put_f32(mvp, 16, 0.0 - 1.096276)
+    put_f32(mvp, 20, 0.0)
+    put_f32(mvp, 24, 0.0)
+    put_f32(mvp, 28, 0.0)
+    put_f32(mvp, 32, 0.0)
+    put_f32(mvp, 36, 1.46170)
+    put_f32(mvp, 40, 0.0)
+    put_f32(mvp, 44, 0.0)
+    put_f32(mvp, 48, 0.0)
+    put_f32(mvp, 52, 0.0)
+    put_f32(mvp, 56, 0.0 - 0.20010)
+    put_f32(mvp, 60, 0.0)
+    // FragLight: ambient vec4, dir vec4, col vec4, glow pos+intensity, glow rgb+radius.
+    put_f32(fl, 0, 0.85)
+    put_f32(fl, 4, 0.85)
+    put_f32(fl, 8, 0.85)
+    put_f32(fl, 12, 0.0)
+    put_f32(fl, 16, 1.0)
+    put_f32(fl, 20, 0.0)
+    put_f32(fl, 24, 0.0)
+    put_f32(fl, 28, 0.0)
+    put_f32(fl, 32, 0.6)
+    put_f32(fl, 36, 0.6)
+    put_f32(fl, 40, 0.6)
+    put_f32(fl, 44, 0.0)
+    put_f32(fl, 48, 0.0)
+    put_f32(fl, 52, 0.0)
+    put_f32(fl, 56, 0.0)
+    put_f32(fl, 60, 0.0)
+    put_f32(fl, 64, 0.0)
+    put_f32(fl, 68, 0.0)
+    put_f32(fl, 72, 0.0)
+    put_f32(fl, 76, 0.0)
+
+    if RenderDevice.push_vertex_uniform(0, mvp, 64) == 0 {
+        panic("render_smoke gpu vertex uniform\n")
+    }
+    if RenderDevice.push_fragment_uniform(0, fl, 80) == 0 {
+        panic("render_smoke gpu fragment uniform\n")
+    }
+    if RenderDevice.begin_frame() == 0 {
+        panic("render_smoke gpu begin_frame\n")
+    }
+    if RenderDevice.draw_mesh(mesh, tex) == 0 {
+        panic("render_smoke gpu draw_mesh\n")
+    }
+    if RenderDevice.end_frame() == 0 {
+        panic("render_smoke gpu end_frame\n")
+    }
+    fs.mkdir("out")
+    if RenderDevice.dump_ppm(c"out/render_smoke_gpu.ppm") == 0 {
+        panic("render_smoke gpu dump_ppm\n")
+    }
+    if ppm_ok("out/render_smoke_gpu.ppm") == 0 {
+        panic("render_smoke gpu ppm empty\n")
+    }
+    print("render_smoke gpu ok\n")
+    RenderDevice.shutdown()
+    return 1
+}
+
+fn main(): i64 {
+    if wants_smoke() == 0 {
+        print("render_smoke: set JOGENGINE_RENDER_SMOKE=1 to run\n")
+        return 0
+    }
+    phase_cpu()
+    phase_fallback()
+    if wants_gpu() != 0 {
+        phase_gpu()
+    }
+    print("render_smoke exit\n")
+    return 0
+}

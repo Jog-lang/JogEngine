@@ -1,0 +1,422 @@
+// engine.render — one generic render device seam (JOG-003.02).
+// Package: engine.render — window + backend selection + frame lifecycle + targets +
+// texture/mesh handles + present. No Scene, level, tile, palette, mapui or demo types.
+//
+// Backends: CpuRender (soft ARGB fb present, from SdlShell) and GpuRender (SDL_GPU /
+// SPIR-V). init tries the preferred backend and falls back to CPU at init time only;
+// backend() reports the actual choice. CPU soft FB stays the correctness oracle.
+//
+// State is *byte / i64 handles only (no one-word struct-typed fields or globals —
+// see Friction 2026-12-14). Window/handle creation uses the JogSDL raw externs so the
+// device never stores an SDL Window/Renderer/Texture value.
+//
+// Constraints: every entry point <= 6 stack args; main-thread present; no go/coroutines.
+
+import jog_sdl.sdl
+
+// Backend ids (match GFX_BACKEND_* values for interop during migration).
+val RENDER_BACKEND_CPU: i64 = 0
+val RENDER_BACKEND_GPU: i64 = 1
+
+// Capability bits (RenderBackend.caps).
+val RENDER_CAP_SOFT_FB: i64 = 1
+val RENDER_CAP_MESH: i64 = 2
+
+// Fixed handle tables (ids are slot numbers, 0 = invalid).
+val RENDER_TEX_CAP: i64 = 16
+val RENDER_MESH_CAP: i64 = 8
+
+/** Render device configuration (D3: struct pointer init). */
+struct RenderConfig {
+    title: str
+    win_w: i32
+    win_h: i32
+    fb_w: i32
+    fb_h: i32
+    prefer: i64
+    debug: i64
+    vert_spv: *byte
+    frag_spv: *byte
+}
+
+// Replaceable backend seam. Method order is stable once shipped (vtable indices).
+/** interface struct `RenderBackend`. */
+interface struct RenderBackend {
+    /** Device-level init: bind window + create backend resources. */
+    fn init(cfg: *RenderConfig): i64
+    /** Capability bits (RENDER_CAP_SOFT_FB / RENDER_CAP_MESH). */
+    fn caps(): i64
+    /** Begin a GPU frame (CPU: no-op). */
+    fn begin_frame(): i64
+    /** CPU soft-fb present. GPU: unsupported -> 0. */
+    fn present_fb(clear_argb: i64): i64
+    /** Upload RGBA bytes as a texture. CPU: unsupported -> 0. */
+    fn upload_texture(pixels: *byte, w: i32, h: i32): i64
+    /** Upload raw vertex/index bytes. CPU: unsupported -> 0. */
+    fn upload_mesh(vb: *byte, vb_bytes: i64, ib: *byte, ib_bytes: i64, index_count: i64): i64
+    /** Draw an uploaded mesh with a texture during a frame. */
+    fn draw_mesh(mesh: i64, tex: i64): i64
+    /** End a GPU frame (submit + present). CPU: no-op. */
+    fn end_frame(): i64
+    /** Release backend resources (not the window; the device owns it). */
+    fn shutdown()
+}
+
+/** object `RenderDevice`. */
+object RenderDevice {
+    ready: i64
+    backend_id: i64
+    vt: RenderBackend
+    win: i64
+    win_w: i64
+    win_h: i64
+    fb: *byte
+    fb_w: i64
+    fb_h: i64
+    depth: *byte
+    present_count: i64
+    sdl_owned: i64
+    mouse_lock: i64
+    tex_tab: *i64
+    mesh_vb: *i64
+    mesh_ib: *i64
+    mesh_n: *i64
+}
+
+// Allocate a zeroed i64 table with slots 0..cap (slot 0 unused).
+fn rd_table_alloc(cap: i64): *i64 {
+    val raw = alloc((cap + 1) * 8)
+    if (raw == null) {
+        return null
+    }
+    val t = raw as *i64
+    var i: i64 = 0
+    while (i <= cap) {
+        t[i] = 0
+        i = i + 1
+    }
+    return t
+}
+
+// First free slot in 1..cap, or 0 when full.
+fn rd_slot_alloc(cap: i64, tab: *i64): i64 {
+    if (tab == null) {
+        return 0
+    }
+    var i: i64 = 1
+    while (i <= cap) {
+        if (tab[i] == 0) {
+            return i
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+// Free one-word tables, fb/depth and scalar state (window handled separately).
+fn rd_reset_state() {
+    RenderDevice.ready = 0
+    RenderDevice.backend_id = RENDER_BACKEND_CPU
+    RenderDevice.win = 0
+    RenderDevice.win_w = 0
+    RenderDevice.win_h = 0
+    RenderDevice.fb = null
+    RenderDevice.fb_w = 0
+    RenderDevice.fb_h = 0
+    RenderDevice.depth = null
+    RenderDevice.present_count = 0
+    RenderDevice.mouse_lock = 0
+    RenderDevice.tex_tab = null
+    RenderDevice.mesh_vb = null
+    RenderDevice.mesh_ib = null
+    RenderDevice.mesh_n = null
+}
+
+// Create the window (once per device) and the fixed handle tables.
+fn rd_open_window(cfg: *RenderConfig): i64 {
+    val w = SDL_CreateWindow(cfg.title, cfg.win_w, cfg.win_h, WindowFlag.Resizable as u64)
+    if (w == null) {
+        return 0
+    }
+    RenderDevice.win = w as i64
+    RenderDevice.win_w = cfg.win_w as i64
+    RenderDevice.win_h = cfg.win_h as i64
+    RenderDevice.tex_tab = rd_table_alloc(RENDER_TEX_CAP)
+    RenderDevice.mesh_vb = rd_table_alloc(RENDER_MESH_CAP)
+    RenderDevice.mesh_ib = rd_table_alloc(RENDER_MESH_CAP)
+    RenderDevice.mesh_n = rd_table_alloc(RENDER_MESH_CAP)
+    if (RenderDevice.tex_tab == null || RenderDevice.mesh_vb == null ||
+        RenderDevice.mesh_ib == null || RenderDevice.mesh_n == null) {
+        return 0
+    }
+    return 1
+}
+
+// Allocate the CPU color target (ARGB) + per-column depth. Dims clamp to >= 1.
+fn rd_alloc_targets(fb_w: i32, fb_h: i32): i64 {
+    var w = fb_w as i64
+    var h = fb_h as i64
+    if (w < 1) {
+        w = 64
+    }
+    if (h < 1) {
+        h = 64
+    }
+    val fb = alloc(w * h * 4)
+    if (fb == null) {
+        return 0
+    }
+    val depth = alloc(w * 4)
+    if (depth == null) {
+        return 0
+    }
+    RenderDevice.fb = fb
+    RenderDevice.depth = depth
+    RenderDevice.fb_w = w
+    RenderDevice.fb_h = h
+    return 1
+}
+
+/** `RenderDevice.init` — create window, try preferred backend, CPU fallback. */
+fn RenderDevice.init(cfg: *RenderConfig): i64 {
+    if (cfg == null) {
+        return 0
+    }
+    if RenderDevice.ready != 0 {
+        RenderDevice.shutdown()
+    }
+    rd_reset_state()
+    if WasInit(InitFlag.Video) == 0 {
+        if Init(InitFlag.Video) != null {
+            return 0
+        }
+        RenderDevice.sdl_owned = 1
+    } else {
+        RenderDevice.sdl_owned = 0
+    }
+    if rd_open_window(cfg) == 0 {
+        RenderDevice.shutdown()
+        return 0
+    }
+    if cfg.prefer == RENDER_BACKEND_GPU && cfg.vert_spv != null && cfg.frag_spv != null {
+        var gr = rd_gpu_backend()
+        var gvt = gr as RenderBackend
+        if gvt.init(cfg) != 0 {
+            RenderDevice.vt = gvt
+            RenderDevice.backend_id = RENDER_BACKEND_GPU
+            RenderDevice.ready = 1
+            return 1
+        }
+        // Any GPU step failing falls back to the CPU soft path (init only).
+    }
+    if rd_alloc_targets(cfg.fb_w, cfg.fb_h) == 0 {
+        RenderDevice.shutdown()
+        return 0
+    }
+    var cr = rd_cpu_backend()
+    var cvt = cr as RenderBackend
+    if cvt.init(cfg) == 0 {
+        RenderDevice.shutdown()
+        return 0
+    }
+    RenderDevice.vt = cvt
+    RenderDevice.backend_id = RENDER_BACKEND_CPU
+    RenderDevice.ready = 1
+    return 1
+}
+
+/** `RenderDevice.ok` */
+fn RenderDevice.ok(): i64 {
+    return RenderDevice.ready
+}
+
+/** `RenderDevice.backend` — actual backend after fallback. */
+fn RenderDevice.backend(): i64 {
+    return RenderDevice.backend_id
+}
+
+/** `RenderDevice.window_ptr` — raw SDL window pointer. */
+fn RenderDevice.window_ptr(): *byte {
+    if RenderDevice.win == 0 {
+        return null
+    }
+    return RenderDevice.win as *byte
+}
+
+/** `RenderDevice.begin_frame` */
+fn RenderDevice.begin_frame(): i64 {
+    if RenderDevice.ready == 0 {
+        return 0
+    }
+    return RenderDevice.vt.begin_frame()
+}
+
+/** `RenderDevice.end_frame` — GPU submit + present; counts a successful present. */
+fn RenderDevice.end_frame(): i64 {
+    if RenderDevice.ready == 0 {
+        return 0
+    }
+    val rc = RenderDevice.vt.end_frame()
+    if rc != 0 {
+        RenderDevice.present_count = RenderDevice.present_count + 1
+    }
+    return rc
+}
+
+/** `RenderDevice.present_fb` — CPU soft present; counts a successful present. */
+fn RenderDevice.present_fb(clear_argb: i64): i64 {
+    if RenderDevice.ready == 0 {
+        return 0
+    }
+    val rc = RenderDevice.vt.present_fb(clear_argb)
+    if rc != 0 {
+        RenderDevice.present_count = RenderDevice.present_count + 1
+    }
+    return rc
+}
+
+/** `RenderDevice.frames` — successful present counter (smoke). */
+fn RenderDevice.frames(): i64 {
+    return RenderDevice.present_count
+}
+
+/** `RenderDevice.fb_ptr` */
+fn RenderDevice.fb_ptr(): *byte {
+    return RenderDevice.fb
+}
+
+/** `RenderDevice.fb_width` */
+fn RenderDevice.fb_width(): i64 {
+    return RenderDevice.fb_w
+}
+
+/** `RenderDevice.fb_height` */
+fn RenderDevice.fb_height(): i64 {
+    return RenderDevice.fb_h
+}
+
+/** `RenderDevice.depth_ptr` */
+fn RenderDevice.depth_ptr(): *byte {
+    return RenderDevice.depth
+}
+
+/** `RenderDevice.resize` — reallocate targets; CPU recreates the streaming texture. */
+fn RenderDevice.resize(fb_w: i32, fb_h: i32): i64 {
+    if RenderDevice.ready == 0 {
+        return 0
+    }
+    if fb_w < 1 || fb_h < 1 {
+        return 0
+    }
+    if rd_alloc_targets(fb_w, fb_h) == 0 {
+        return 0
+    }
+    if RenderDevice.backend_id == RENDER_BACKEND_CPU {
+        return rd_cpu_resize(fb_w, fb_h)
+    }
+    return 1
+}
+
+/** `RenderDevice.upload_texture` — GPU only; CPU returns 0 (check caps). */
+fn RenderDevice.upload_texture(pixels: *byte, w: i32, h: i32): i64 {
+    if RenderDevice.ready == 0 {
+        return 0
+    }
+    return RenderDevice.vt.upload_texture(pixels, w, h)
+}
+
+/** `RenderDevice.upload_mesh` — GPU only; CPU returns 0 (check caps). */
+fn RenderDevice.upload_mesh(vb: *byte, vb_bytes: i64, ib: *byte, ib_bytes: i64, index_count: i64): i64 {
+    if RenderDevice.ready == 0 {
+        return 0
+    }
+    return RenderDevice.vt.upload_mesh(vb, vb_bytes, ib, ib_bytes, index_count)
+}
+
+/** `RenderDevice.release_texture` */
+fn RenderDevice.release_texture(id: i64) {
+    if RenderDevice.backend_id != RENDER_BACKEND_GPU {
+        return
+    }
+    rd_gpu_release_texture(id)
+}
+
+/** `RenderDevice.release_mesh` */
+fn RenderDevice.release_mesh(id: i64) {
+    if RenderDevice.backend_id != RENDER_BACKEND_GPU {
+        return
+    }
+    rd_gpu_release_mesh(id)
+}
+
+/** `RenderDevice.push_vertex_uniform` — byte push into vertex slot 0. */
+fn RenderDevice.push_vertex_uniform(slot: i64, buf: *byte, nbytes: i64): i64 {
+    if RenderDevice.backend_id != RENDER_BACKEND_GPU {
+        return 0
+    }
+    return rd_gpu_push_vertex_uniform(slot, buf, nbytes)
+}
+
+/** `RenderDevice.push_fragment_uniform` — byte push into fragment slot 0. */
+fn RenderDevice.push_fragment_uniform(slot: i64, buf: *byte, nbytes: i64): i64 {
+    if RenderDevice.backend_id != RENDER_BACKEND_GPU {
+        return 0
+    }
+    return rd_gpu_push_fragment_uniform(slot, buf, nbytes)
+}
+
+/** `RenderDevice.draw_mesh` */
+fn RenderDevice.draw_mesh(mesh: i64, tex: i64): i64 {
+    if RenderDevice.ready == 0 {
+        return 0
+    }
+    return RenderDevice.vt.draw_mesh(mesh, tex)
+}
+
+/** `RenderDevice.dump_ppm` — GPU readback (smoke oracle); CPU returns 0. */
+fn RenderDevice.dump_ppm(path: *byte): i64 {
+    if RenderDevice.backend_id != RENDER_BACKEND_GPU {
+        return 0
+    }
+    return rd_gpu_dump_ppm(path)
+}
+
+/** `RenderDevice.set_mouse_lock` — window relative mode. */
+fn RenderDevice.set_mouse_lock(on: i64) {
+    if RenderDevice.win == 0 {
+        return
+    }
+    var want: i64 = 0
+    if on != 0 {
+        want = 1
+    }
+    if want != RenderDevice.mouse_lock {
+        if want != 0 {
+            SDL_SetWindowRelativeMouseMode(RenderDevice.win as *byte, 1)
+        } else {
+            SDL_SetWindowRelativeMouseMode(RenderDevice.win as *byte, 0)
+        }
+        RenderDevice.mouse_lock = want
+    }
+}
+
+/** `RenderDevice.flush_rel_mouse` — drain pending relative motion. */
+fn RenderDevice.flush_rel_mouse() {
+    GetRelativeMouseDelta()
+}
+
+/** `RenderDevice.shutdown` — release backend then window; idempotent. */
+fn RenderDevice.shutdown() {
+    if RenderDevice.ready != 0 {
+        RenderDevice.vt.shutdown()
+    }
+    if RenderDevice.win != 0 {
+        SDL_DestroyWindow(RenderDevice.win as *byte)
+        RenderDevice.win = 0
+    }
+    if RenderDevice.sdl_owned != 0 {
+        Quit()
+        RenderDevice.sdl_owned = 0
+    }
+    rd_reset_state()
+}

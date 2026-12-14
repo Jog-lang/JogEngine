@@ -1,0 +1,128 @@
+// engine.render — stock CPU soft-framebuffer backend (JOG-003.02).
+// Package: engine.render — adapted from the platform_sdl `SdlShell` glue (window is
+// device-owned; this adapter owns only Renderer + streaming Texture).
+//
+// Soft present: upload the device ARGB target into a streaming texture, copy it to
+// the window renderer, present. Relative-mouse lock is applied by RenderDevice;
+// SdlShell's `Plat.rel_drain` gating stays in platform_sdl (no import here).
+//
+// SDL handles are i64 raw pointers (no one-word struct fields/globals — Friction
+// 2026-12-14); creation uses the JogSDL raw externs.
+
+import jog_sdl.sdl
+
+var rd_cpu_ren: i64 = 0
+var rd_cpu_tex: i64 = 0
+var rd_cpu_ready: i64 = 0
+
+// Stock CPU backend value (iface impl; resources live in the globals above).
+/** struct `CpuRender`. */
+struct CpuRender {
+    tag: i64
+}
+
+/** `rd_cpu_backend` factory. */
+fn rd_cpu_backend(): CpuRender {
+    return CpuRender(tag: 0)
+}
+
+/** `CpuRender.init` — renderer + streaming texture on the device window. */
+fn *CpuRender.init(cfg: *RenderConfig): i64 {
+    if cfg == null || RenderDevice.win == 0 {
+        return 0
+    }
+    val ren = SDL_CreateRenderer(RenderDevice.win as *byte, null)
+    if ren == null {
+        return 0
+    }
+    val tex = SDL_CreateTexture(ren, PIXELFORMAT_ARGB8888, TEXTUREACCESS_STREAMING,
+        RenderDevice.fb_w as i32, RenderDevice.fb_h as i32)
+    if tex == null {
+        SDL_DestroyRenderer(ren)
+        return 0
+    }
+    rd_cpu_ren = ren as i64
+    rd_cpu_tex = tex as i64
+    rd_cpu_ready = 1
+    return 1
+}
+
+/** `CpuRender.caps` */
+fn *CpuRender.caps(): i64 {
+    return RENDER_CAP_SOFT_FB
+}
+
+/** `CpuRender.begin_frame` — CPU has no deferred frame. */
+fn *CpuRender.begin_frame(): i64 {
+    return 1
+}
+
+/** `CpuRender.present_fb` — clear + upload ARGB target + present. */
+fn *CpuRender.present_fb(clear_argb: i64): i64 {
+    if rd_cpu_ready == 0 || rd_cpu_ren == 0 {
+        return 0
+    }
+    val a = (clear_argb >> 24) & 255
+    val r = (clear_argb >> 16) & 255
+    val g = (clear_argb >> 8) & 255
+    val b = clear_argb & 255
+    SDL_SetRenderDrawColor(rd_cpu_ren as *byte, r as u8, g as u8, b as u8, a as u8)
+    SDL_RenderClear(rd_cpu_ren as *byte)
+    if RenderDevice.fb != null && rd_cpu_tex != 0 && RenderDevice.fb_w > 0 {
+        SDL_UpdateTexture(rd_cpu_tex as *byte, null, RenderDevice.fb,
+            (RenderDevice.fb_w * 4) as i32)
+        SDL_RenderTexture(rd_cpu_ren as *byte, rd_cpu_tex as *byte, null, null)
+    }
+    SDL_RenderPresent(rd_cpu_ren as *byte)
+    return 1
+}
+
+/** `CpuRender.upload_texture` — unsupported on the soft path. */
+fn *CpuRender.upload_texture(pixels: *byte, w: i32, h: i32): i64 {
+    return 0
+}
+
+/** `CpuRender.upload_mesh` — unsupported on the soft path. */
+fn *CpuRender.upload_mesh(vb: *byte, vb_bytes: i64, ib: *byte, ib_bytes: i64, index_count: i64): i64 {
+    return 0
+}
+
+/** `CpuRender.draw_mesh` — unsupported on the soft path. */
+fn *CpuRender.draw_mesh(mesh: i64, tex: i64): i64 {
+    return 0
+}
+
+/** `CpuRender.end_frame` — CPU presents inside present_fb. */
+fn *CpuRender.end_frame(): i64 {
+    return 1
+}
+
+/** `CpuRender.shutdown` — release texture + renderer (window stays device-owned). */
+fn *CpuRender.shutdown() {
+    if rd_cpu_tex != 0 {
+        SDL_DestroyTexture(rd_cpu_tex as *byte)
+        rd_cpu_tex = 0
+    }
+    if rd_cpu_ren != 0 {
+        SDL_DestroyRenderer(rd_cpu_ren as *byte)
+        rd_cpu_ren = 0
+    }
+    rd_cpu_ready = 0
+}
+
+// Recreate the streaming texture after a device resize.
+fn rd_cpu_resize(fb_w: i32, fb_h: i32): i64 {
+    if rd_cpu_ready == 0 || rd_cpu_ren == 0 {
+        return 0
+    }
+    if rd_cpu_tex != 0 {
+        SDL_DestroyTexture(rd_cpu_tex as *byte)
+        rd_cpu_tex = 0
+    }
+    val tex = SDL_CreateTexture(rd_cpu_ren as *byte, PIXELFORMAT_ARGB8888, TEXTUREACCESS_STREAMING, fb_w, fb_h)
+    if tex == null {
+        return 0
+    }
+    rd_cpu_tex = tex as i64
+    return 1
+}

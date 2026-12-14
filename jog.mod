@@ -30,6 +30,7 @@ export engine.msg
 export engine.collision
 export engine.render2d
 export engine.render3d
+export engine.render
 export engine.audio
 export engine.persist
 

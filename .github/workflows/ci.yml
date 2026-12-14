@@ -63,7 +63,7 @@ jobs:
         run: "$JOG_BUILD check ."
 
   smoke:
-    name: SDL3 + dummy-video engine smoke (core_loop)
+    name: SDL3 + dummy-video engine smoke (core_loop, render_smoke)
     runs-on: ubuntu-latest
     needs: check
     env:
@@ -144,11 +144,19 @@ jobs:
           "$JOG_BUILD" build examples/core_loop -o out/core_loop
           "$JOG_BUILD" build examples/raycaster -o out/raycaster
           "$JOG_BUILD" build examples/hybrid_demo -o out/hybrid_demo
+          "$JOG_BUILD" build examples/render_smoke -o out/render_smoke
 
       - name: "Smoke: core_loop (headless)"
         run: timeout -k 10 60 ./out/core_loop
         env:
           JOGENGINE_CORE_SMOKE: "1"
+
+      # CPU soft-fb + forced-fallback only: GitHub runners have no GPU. The
+      # Vulkan phase is verified locally with JOGENGINE_PRESENT=vulkan.
+      - name: "Smoke: render_smoke (headless)"
+        run: timeout -k 10 60 ./out/render_smoke
+        env:
+          JOGENGINE_RENDER_SMOKE: "1"
 
       # Deferred to JOG-002.11: hybrid_demo and raycaster both hang on GitHub
       # ubuntu-latest runners (stall in the first dispatcher-parallel render;

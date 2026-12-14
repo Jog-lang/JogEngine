@@ -1,0 +1,722 @@
+// engine.render — stock SDL_GPU backend (JOG-003.02).
+// Package: engine.render — device-level primitives adapted from render3d
+// `gpu_present.jog`: CreateGPUDevice / ClaimWindow / shader load / pipeline / depth /
+// generic texture + mesh upload / frame lifecycle / indexed draw / PPM readback.
+//
+// Content stays out: no Scene, level, meshbin header parse, kind palette, MVP or
+// FragLight VALUE computation — callers push uniform bytes. Temporary duplication
+// with render3d/gpu_present.jog is expected (JOG-003.03 wires the delegation).
+
+import std.c
+import std.io
+import jog_sdl.sdl.gpu
+
+var rd_gpu_device: *byte = null
+var rd_gpu_pipeline: *byte = null
+var rd_gpu_vert: *byte = null
+var rd_gpu_frag: *byte = null
+var rd_gpu_sampler: *byte = null
+var rd_gpu_swap_fmt: u32 = 0
+var rd_gpu_swap_tex: *byte = null
+var rd_gpu_swap_w: u32 = 0
+var rd_gpu_swap_h: u32 = 0
+var rd_gpu_depth_tex: *byte = null
+var rd_gpu_depth_w: u32 = 0
+var rd_gpu_depth_h: u32 = 0
+var rd_gpu_vtx_ubo: *byte = null
+var rd_gpu_vtx_len: i64 = 0
+var rd_gpu_frag_ubo: *byte = null
+var rd_gpu_frag_len: i64 = 0
+var rd_gpu_cmd: *byte = null
+var rd_gpu_pass: *byte = null
+var rd_gpu_last_mesh: i64 = 0
+var rd_gpu_last_tex: i64 = 0
+var rd_gpu_ok: i64 = 0
+var rd_gpu_dump_rgb: *byte = null
+
+val RD_GPU_UBO_CAP: i64 = 256
+
+extern {
+    fn jog_f32_bits(d: f64): u32
+}
+
+/** struct `GpuRender`. */
+struct GpuRender {
+    tag: i64
+}
+
+/** `rd_gpu_backend` factory. */
+fn rd_gpu_backend(): GpuRender {
+    return GpuRender(tag: 0)
+}
+
+fn rd_gpu_store_f32(buf: *byte, off: i64, v: f64) {
+    gpu_store_u32(buf, off, jog_f32_bits(v))
+}
+
+fn rd_gpu_load_shader(path: *byte, stage: u32, num_samplers: u32, num_ubos: u32): *byte {
+    val cap: i64 = 8192
+    val code = alloc(cap)
+    if (code == null) {
+        return null
+    }
+    val (n, rd_err) = io.read_into(c.fromCStr(path as *const c.char), code, cap as usize)
+    if (rd_err != null || n <= 0) {
+        return null
+    }
+    val info = gpu_pack_shader_info(code, n as u64, c"main", GPU_SHADERFORMAT_SPIRV, stage, num_samplers, num_ubos)
+    return CreateGPUShader(rd_gpu_device, info)
+}
+
+fn rd_gpu_ensure_depth(w: u32, h: u32): i64 {
+    if rd_gpu_device == null {
+        return 0
+    }
+    if rd_gpu_depth_tex != null {
+        if rd_gpu_depth_w == w && rd_gpu_depth_h == h {
+            return 1
+        }
+        ReleaseGPUTexture(rd_gpu_device, rd_gpu_depth_tex)
+        rd_gpu_depth_tex = null
+    }
+    val info = gpu_pack_texture_2d(GPU_TEXTUREFORMAT_D16_UNORM, GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, w, h)
+    rd_gpu_depth_tex = CreateGPUTexture(rd_gpu_device, info)
+    if rd_gpu_depth_tex == null {
+        return 0
+    }
+    rd_gpu_depth_w = w
+    rd_gpu_depth_h = h
+    return 1
+}
+
+fn rd_gpu_build_pipeline(): i64 {
+    val vdesc = gpu_pack_vertex_buffer_desc(0, 32)
+    // 3 attributes contiguous: pos FLOAT3 @0, uv FLOAT2 @12, normal FLOAT3 @20.
+    val attrs = alloc(48)
+    if (attrs == null) {
+        return 0
+    }
+    gpu_zero(attrs, 48)
+    gpu_store_u32(attrs, 0, 0)
+    gpu_store_u32(attrs, 4, 0)
+    gpu_store_u32(attrs, 8, GPU_VERTEXELEMENTFORMAT_FLOAT3)
+    gpu_store_u32(attrs, 12, 0)
+    gpu_store_u32(attrs, 16, 1)
+    gpu_store_u32(attrs, 20, 0)
+    gpu_store_u32(attrs, 24, GPU_VERTEXELEMENTFORMAT_FLOAT2)
+    gpu_store_u32(attrs, 28, 12)
+    gpu_store_u32(attrs, 32, 2)
+    gpu_store_u32(attrs, 36, 0)
+    gpu_store_u32(attrs, 40, GPU_VERTEXELEMENTFORMAT_FLOAT3)
+    gpu_store_u32(attrs, 44, 20)
+    val pipe = gpu_pack_graphics_pipeline(rd_gpu_vert, rd_gpu_frag, rd_gpu_swap_fmt,
+        GPU_TEXTUREFORMAT_D16_UNORM, 1, vdesc, 1, attrs, 3)
+    gpu_store_u32(pipe, 56, GPU_CULLMODE_NONE)
+    val cdesc = gpu_pack_color_target_desc(rd_gpu_swap_fmt)
+    gpu_pipeline_set_targets(pipe, cdesc, 1, GPU_TEXTUREFORMAT_D16_UNORM, 1)
+    rd_gpu_pipeline = CreateGPUGraphicsPipeline(rd_gpu_device, pipe)
+    if rd_gpu_pipeline == null {
+        return 0
+    }
+    return 1
+}
+
+/** `GpuRender.init` — device + claimed window + SPIR-V pipeline. */
+fn *GpuRender.init(cfg: *RenderConfig): i64 {
+    if cfg == null || cfg.vert_spv == null || cfg.frag_spv == null {
+        return 0
+    }
+    if RenderDevice.win == 0 {
+        return 0
+    }
+    var dbg: i32 = 0
+    if cfg.debug != 0 {
+        dbg = 1
+    }
+    val device = CreateGPUDevice(GPU_SHADERFORMAT_SPIRV, dbg, null)
+    if device == null {
+        return 0
+    }
+    if GPUClaimWindow(device, RenderDevice.win as *byte) == 0 {
+        DestroyGPUDevice(device)
+        return 0
+    }
+    GPUSetSwapchainSDRVsync(device, RenderDevice.win as *byte)
+    rd_gpu_device = device
+    rd_gpu_swap_fmt = GetGPUSwapchainTextureFormat(device, RenderDevice.win as *byte)
+    rd_gpu_vert = rd_gpu_load_shader(cfg.vert_spv, GPU_SHADERSTAGE_VERTEX, 0, 1)
+    rd_gpu_frag = rd_gpu_load_shader(cfg.frag_spv, GPU_SHADERSTAGE_FRAGMENT, 1, 1)
+    if rd_gpu_vert == null || rd_gpu_frag == null {
+        rd_gpu_shutdown()
+        return 0
+    }
+    if rd_gpu_build_pipeline() == 0 {
+        rd_gpu_shutdown()
+        return 0
+    }
+    rd_gpu_sampler = CreateGPUSampler(device, gpu_pack_nearest_sampler_info())
+    if rd_gpu_sampler == null {
+        rd_gpu_shutdown()
+        return 0
+    }
+    rd_gpu_vtx_ubo = alloc(RD_GPU_UBO_CAP)
+    rd_gpu_frag_ubo = alloc(RD_GPU_UBO_CAP)
+    if rd_gpu_vtx_ubo == null || rd_gpu_frag_ubo == null {
+        rd_gpu_shutdown()
+        return 0
+    }
+    gpu_zero(rd_gpu_vtx_ubo, RD_GPU_UBO_CAP)
+    gpu_zero(rd_gpu_frag_ubo, RD_GPU_UBO_CAP)
+    rd_gpu_vtx_len = 0
+    rd_gpu_frag_len = 0
+    rd_gpu_last_mesh = 0
+    rd_gpu_last_tex = 0
+    rd_gpu_ok = 1
+    return 1
+}
+
+/** `GpuRender.caps` */
+fn *GpuRender.caps(): i64 {
+    return RENDER_CAP_MESH
+}
+
+/** `GpuRender.begin_frame` — acquire cmd + swapchain, push uniforms, open pass. */
+fn *GpuRender.begin_frame(): i64 {
+    if rd_gpu_ok == 0 || rd_gpu_device == null {
+        return 0
+    }
+    if RenderDevice.win == 0 {
+        return 0
+    }
+    val cmd = AcquireGPUCommandBuffer(rd_gpu_device)
+    if cmd == null {
+        return 0
+    }
+    rd_gpu_swap_tex = null
+    rd_gpu_swap_w = 0
+    rd_gpu_swap_h = 0
+    if WaitAndAcquireGPUSwapchainTexture(cmd, RenderDevice.win as *byte,
+        &rd_gpu_swap_tex, &rd_gpu_swap_w, &rd_gpu_swap_h) == 0 {
+        CancelGPUCommandBuffer(cmd)
+        return 0
+    }
+    if rd_gpu_swap_tex == null {
+        CancelGPUCommandBuffer(cmd)
+        return 0
+    }
+    if rd_gpu_ensure_depth(rd_gpu_swap_w, rd_gpu_swap_h) == 0 {
+        CancelGPUCommandBuffer(cmd)
+        return 0
+    }
+    if rd_gpu_vtx_len > 0 {
+        PushGPUVertexUniformData(cmd, 0, rd_gpu_vtx_ubo, rd_gpu_vtx_len as u32)
+    }
+    if rd_gpu_frag_len > 0 {
+        PushGPUFragmentUniformData(cmd, 0, rd_gpu_frag_ubo, rd_gpu_frag_len as u32)
+    }
+    val color = gpu_pack_color_target_clear(rd_gpu_swap_tex, GPU_F32_0_1, GPU_F32_0_2, GPU_F32_0_35, GPU_F32_1)
+    val depth = gpu_pack_depth_target_clear(rd_gpu_depth_tex, GPU_F32_1)
+    rd_gpu_pass = BeginGPURenderPass(cmd, color, 1 as u32, depth)
+    if rd_gpu_pass == null {
+        CancelGPUCommandBuffer(cmd)
+        return 0
+    }
+    rd_gpu_cmd = cmd
+    return 1
+}
+
+// Bind pipeline + mesh + texture and issue the indexed draw into an open pass.
+fn rd_gpu_bind_and_draw(pass: *byte, mesh: i64, tex: i64): i64 {
+    if pass == null || mesh < 1 || mesh > RENDER_MESH_CAP {
+        return 0
+    }
+    if RenderDevice.mesh_vb == null || RenderDevice.mesh_ib == null || RenderDevice.mesh_n == null {
+        return 0
+    }
+    val vb = RenderDevice.mesh_vb[mesh]
+    val ib = RenderDevice.mesh_ib[mesh]
+    val count = RenderDevice.mesh_n[mesh]
+    if vb == 0 || ib == 0 || count <= 0 {
+        return 0
+    }
+    var tptr: *byte = null
+    if tex >= 1 && tex <= RENDER_TEX_CAP && RenderDevice.tex_tab != null {
+        val t = RenderDevice.tex_tab[tex]
+        if t != 0 {
+            tptr = t as *byte
+        }
+    }
+    if tptr == null {
+        return 0
+    }
+    BindGPUGraphicsPipeline(pass, rd_gpu_pipeline)
+    val vbind = gpu_pack_buffer_binding(vb as *byte, 0)
+    BindGPUVertexBuffers(pass, 0, vbind, 1)
+    val ibind = gpu_pack_buffer_binding(ib as *byte, 0)
+    BindGPUIndexBuffer(pass, ibind, GPU_INDEXELEMENTSIZE_32BIT)
+    val sbind = gpu_pack_sampler_binding(tptr, rd_gpu_sampler)
+    BindGPUFragmentSamplers(pass, 0, sbind, 1)
+    DrawGPUIndexedPrimitives(pass, count as u32, 1, 0, 0, 0)
+    return 1
+}
+
+/** `GpuRender.upload_texture` — RGBA8 sampler texture; stores slot ptr. */
+fn *GpuRender.upload_texture(pixels: *byte, w: i32, h: i32): i64 {
+    if rd_gpu_ok == 0 || rd_gpu_device == null || pixels == null || w < 1 || h < 1 {
+        return 0
+    }
+    if RenderDevice.tex_tab == null {
+        return 0
+    }
+    val slot = rd_slot_alloc(RENDER_TEX_CAP, RenderDevice.tex_tab)
+    if slot == 0 {
+        return 0
+    }
+    val uw = w as u32
+    val uh = h as u32
+    val tex = CreateGPUTexture(rd_gpu_device,
+        gpu_pack_texture_2d(GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, GPU_TEXTUREUSAGE_SAMPLER, uw, uh))
+    if tex == null {
+        return 0
+    }
+    val nbytes: u32 = uw * uh * 4
+    val tbuf = CreateGPUTransferBuffer(rd_gpu_device,
+        gpu_pack_transfer_info(GPU_TRANSFERBUFFERUSAGE_UPLOAD, nbytes))
+    if tbuf == null {
+        ReleaseGPUTexture(rd_gpu_device, tex)
+        return 0
+    }
+    val map = MapGPUTransferBuffer(rd_gpu_device, tbuf, 0)
+    if map == null {
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUTexture(rd_gpu_device, tex)
+        return 0
+    }
+    var i: i64 = 0
+    while (i < nbytes as i64) {
+        map[i] = pixels[i]
+        i = i + 1
+    }
+    UnmapGPUTransferBuffer(rd_gpu_device, tbuf)
+    val cmd = AcquireGPUCommandBuffer(rd_gpu_device)
+    if cmd == null {
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUTexture(rd_gpu_device, tex)
+        return 0
+    }
+    val copy = BeginGPUCopyPass(cmd)
+    UploadToGPUTexture(copy, gpu_pack_texture_transfer(tbuf, 0, uw, uh),
+        gpu_pack_texture_region_2d(tex, uw, uh), 0)
+    EndGPUCopyPass(copy)
+    if SubmitGPUCommandBuffer(cmd) == 0 {
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUTexture(rd_gpu_device, tex)
+        return 0
+    }
+    WaitForGPUIdle(rd_gpu_device)
+    ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+    RenderDevice.tex_tab[slot] = tex as i64
+    return slot
+}
+
+/** `GpuRender.upload_mesh` — raw vertex/index bytes (caller owns the layout). */
+fn *GpuRender.upload_mesh(vb: *byte, vb_bytes: i64, ib: *byte, ib_bytes: i64, index_count: i64): i64 {
+    if rd_gpu_ok == 0 || rd_gpu_device == null || vb == null || ib == null {
+        return 0
+    }
+    if vb_bytes <= 0 || ib_bytes <= 0 || index_count <= 0 {
+        return 0
+    }
+    if RenderDevice.mesh_vb == null || RenderDevice.mesh_ib == null || RenderDevice.mesh_n == null {
+        return 0
+    }
+    val slot = rd_slot_alloc(RENDER_MESH_CAP, RenderDevice.mesh_vb)
+    if slot == 0 {
+        return 0
+    }
+    val gvb = CreateGPUBuffer(rd_gpu_device,
+        gpu_pack_buffer_info(GPU_BUFFERUSAGE_VERTEX, vb_bytes as u32))
+    val gib = CreateGPUBuffer(rd_gpu_device,
+        gpu_pack_buffer_info(GPU_BUFFERUSAGE_INDEX, ib_bytes as u32))
+    if gvb == null || gib == null {
+        if gvb != null {
+            ReleaseGPUBuffer(rd_gpu_device, gvb)
+        }
+        if gib != null {
+            ReleaseGPUBuffer(rd_gpu_device, gib)
+        }
+        return 0
+    }
+    val total = vb_bytes + ib_bytes
+    val tbuf = CreateGPUTransferBuffer(rd_gpu_device,
+        gpu_pack_transfer_info(GPU_TRANSFERBUFFERUSAGE_UPLOAD, total as u32))
+    if tbuf == null {
+        ReleaseGPUBuffer(rd_gpu_device, gvb)
+        ReleaseGPUBuffer(rd_gpu_device, gib)
+        return 0
+    }
+    val map = MapGPUTransferBuffer(rd_gpu_device, tbuf, 0)
+    if map == null {
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUBuffer(rd_gpu_device, gvb)
+        ReleaseGPUBuffer(rd_gpu_device, gib)
+        return 0
+    }
+    var i: i64 = 0
+    while (i < total) {
+        if i < vb_bytes {
+            map[i] = vb[i]
+        } else {
+            map[i] = ib[i - vb_bytes]
+        }
+        i = i + 1
+    }
+    UnmapGPUTransferBuffer(rd_gpu_device, tbuf)
+    val cmd = AcquireGPUCommandBuffer(rd_gpu_device)
+    if cmd == null {
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUBuffer(rd_gpu_device, gvb)
+        ReleaseGPUBuffer(rd_gpu_device, gib)
+        return 0
+    }
+    val copy = BeginGPUCopyPass(cmd)
+    val src_v = gpu_pack_transfer_loc(tbuf, 0)
+    val dst_v = gpu_pack_buffer_region(gvb, 0, vb_bytes as u32)
+    UploadToGPUBuffer(copy, src_v, dst_v, 0)
+    val src_i = gpu_pack_transfer_loc(tbuf, vb_bytes as u32)
+    val dst_i = gpu_pack_buffer_region(gib, 0, ib_bytes as u32)
+    UploadToGPUBuffer(copy, src_i, dst_i, 0)
+    EndGPUCopyPass(copy)
+    if SubmitGPUCommandBuffer(cmd) == 0 {
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUBuffer(rd_gpu_device, gvb)
+        ReleaseGPUBuffer(rd_gpu_device, gib)
+        return 0
+    }
+    WaitForGPUIdle(rd_gpu_device)
+    ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+    RenderDevice.mesh_vb[slot] = gvb as i64
+    RenderDevice.mesh_ib[slot] = gib as i64
+    RenderDevice.mesh_n[slot] = index_count
+    return slot
+}
+
+/** `GpuRender.draw_mesh` — draw an uploaded mesh during begin_frame/end_frame. */
+fn *GpuRender.draw_mesh(mesh: i64, tex: i64): i64 {
+    if rd_gpu_ok == 0 || rd_gpu_pass == null {
+        return 0
+    }
+    if rd_gpu_bind_and_draw(rd_gpu_pass, mesh, tex) == 0 {
+        return 0
+    }
+    rd_gpu_last_mesh = mesh
+    rd_gpu_last_tex = tex
+    return 1
+}
+
+/** `GpuRender.end_frame` — close pass, submit + present. */
+fn *GpuRender.end_frame(): i64 {
+    if rd_gpu_ok == 0 || rd_gpu_cmd == null {
+        return 0
+    }
+    if rd_gpu_pass != null {
+        EndGPURenderPass(rd_gpu_pass)
+        rd_gpu_pass = null
+    }
+    if SubmitGPUCommandBuffer(rd_gpu_cmd) == 0 {
+        rd_gpu_cmd = null
+        return 0
+    }
+    rd_gpu_cmd = null
+    return 1
+}
+
+/** `GpuRender.present_fb` — unsupported on the GPU path. */
+fn *GpuRender.present_fb(clear_argb: i64): i64 {
+    return 0
+}
+
+fn rd_gpu_release_texture(id: i64) {
+    if rd_gpu_device == null || RenderDevice.tex_tab == null {
+        return
+    }
+    if id < 1 || id > RENDER_TEX_CAP {
+        return
+    }
+    val t = RenderDevice.tex_tab[id]
+    if t != 0 {
+        ReleaseGPUTexture(rd_gpu_device, t as *byte)
+        RenderDevice.tex_tab[id] = 0
+    }
+}
+
+fn rd_gpu_release_mesh(id: i64) {
+    if rd_gpu_device == null {
+        return
+    }
+    if id < 1 || id > RENDER_MESH_CAP {
+        return
+    }
+    if RenderDevice.mesh_vb != null {
+        val vb = RenderDevice.mesh_vb[id]
+        if vb != 0 {
+            ReleaseGPUBuffer(rd_gpu_device, vb as *byte)
+            RenderDevice.mesh_vb[id] = 0
+        }
+    }
+    if RenderDevice.mesh_ib != null {
+        val ib = RenderDevice.mesh_ib[id]
+        if ib != 0 {
+            ReleaseGPUBuffer(rd_gpu_device, ib as *byte)
+            RenderDevice.mesh_ib[id] = 0
+        }
+    }
+    if RenderDevice.mesh_n != null {
+        RenderDevice.mesh_n[id] = 0
+    }
+}
+
+fn rd_gpu_release_handles() {
+    var i: i64 = 1
+    while (i <= RENDER_TEX_CAP) {
+        rd_gpu_release_texture(i)
+        i = i + 1
+    }
+    i = 1
+    while (i <= RENDER_MESH_CAP) {
+        rd_gpu_release_mesh(i)
+        i = i + 1
+    }
+}
+
+/** `GpuRender.shutdown` — release GPU resources + window claim (device owns window). */
+fn *GpuRender.shutdown() {
+    rd_gpu_shutdown()
+}
+
+fn rd_gpu_shutdown() {
+    if rd_gpu_device == null {
+        rd_gpu_ok = 0
+        return
+    }
+    if rd_gpu_cmd != null {
+        if rd_gpu_pass != null {
+            EndGPURenderPass(rd_gpu_pass)
+            rd_gpu_pass = null
+        }
+        CancelGPUCommandBuffer(rd_gpu_cmd)
+        rd_gpu_cmd = null
+    }
+    rd_gpu_release_handles()
+    if rd_gpu_depth_tex != null {
+        ReleaseGPUTexture(rd_gpu_device, rd_gpu_depth_tex)
+        rd_gpu_depth_tex = null
+    }
+    if rd_gpu_sampler != null {
+        ReleaseGPUSampler(rd_gpu_device, rd_gpu_sampler)
+        rd_gpu_sampler = null
+    }
+    if rd_gpu_pipeline != null {
+        ReleaseGPUGraphicsPipeline(rd_gpu_device, rd_gpu_pipeline)
+        rd_gpu_pipeline = null
+    }
+    if rd_gpu_vert != null {
+        ReleaseGPUShader(rd_gpu_device, rd_gpu_vert)
+        rd_gpu_vert = null
+    }
+    if rd_gpu_frag != null {
+        ReleaseGPUShader(rd_gpu_device, rd_gpu_frag)
+        rd_gpu_frag = null
+    }
+    if RenderDevice.win != 0 {
+        GPUReleaseWindow(rd_gpu_device, RenderDevice.win as *byte)
+    }
+    DestroyGPUDevice(rd_gpu_device)
+    rd_gpu_device = null
+    rd_gpu_ok = 0
+    rd_gpu_vtx_len = 0
+    rd_gpu_frag_len = 0
+    rd_gpu_last_mesh = 0
+    rd_gpu_last_tex = 0
+    rd_gpu_swap_tex = null
+    rd_gpu_swap_w = 0
+    rd_gpu_swap_h = 0
+}
+
+fn rd_gpu_push_vertex_uniform(slot: i64, buf: *byte, nbytes: i64): i64 {
+    if rd_gpu_ok == 0 || buf == null || slot != 0 {
+        return 0
+    }
+    if nbytes <= 0 || nbytes > RD_GPU_UBO_CAP || rd_gpu_vtx_ubo == null {
+        return 0
+    }
+    var i: i64 = 0
+    while (i < nbytes) {
+        rd_gpu_vtx_ubo[i] = buf[i]
+        i = i + 1
+    }
+    rd_gpu_vtx_len = nbytes
+    return 1
+}
+
+fn rd_gpu_push_fragment_uniform(slot: i64, buf: *byte, nbytes: i64): i64 {
+    if rd_gpu_ok == 0 || buf == null || slot != 0 {
+        return 0
+    }
+    if nbytes <= 0 || nbytes > RD_GPU_UBO_CAP || rd_gpu_frag_ubo == null {
+        return 0
+    }
+    var i: i64 = 0
+    while (i < nbytes) {
+        rd_gpu_frag_ubo[i] = buf[i]
+        i = i + 1
+    }
+    rd_gpu_frag_len = nbytes
+    return 1
+}
+
+// Write one decimal u32 to a file (PPM header, arbitrary dims).
+fn rd_ppm_write_u32(f: *c.FILE, v: u32) {
+    var tmp: [12]u8
+    var n: i64 = 0
+    var x: u32 = v
+    if x == 0 {
+        tmp[0] = 48
+        n = 1
+    } else {
+        while (x > 0) {
+            tmp[n] = (48 + (x % 10)) as u8
+            x = x / 10
+            n = n + 1
+        }
+    }
+    var i: i64 = 0
+    while (i < n / 2) {
+        val t = tmp[i]
+        tmp[i] = tmp[n - 1 - i]
+        tmp[n - 1 - i] = t
+        i = i + 1
+    }
+    c.fwrite(&tmp[0] as *const void, 1, n as usize, f)
+}
+
+/** `rd_gpu_dump_ppm` — re-draw the last mesh into a staging texture, write P6. */
+fn rd_gpu_dump_ppm(path: *byte): i64 {
+    if rd_gpu_ok == 0 || rd_gpu_device == null || path == null {
+        return 0
+    }
+    if rd_gpu_last_mesh == 0 || rd_gpu_last_tex == 0 {
+        return 0
+    }
+    var w: u32 = rd_gpu_swap_w
+    var h: u32 = rd_gpu_swap_h
+    if w == 0 || h == 0 {
+        w = 320
+        h = 180
+    }
+    val nbytes: u32 = w * h * 4
+    val usage: u32 = GPU_TEXTUREUSAGE_COLOR_TARGET + GPU_TEXTUREUSAGE_SAMPLER
+    val tinfo = gpu_pack_texture_2d(rd_gpu_swap_fmt, usage, w, h)
+    val staging = CreateGPUTexture(rd_gpu_device, tinfo)
+    if staging == null {
+        return 0
+    }
+    val tbinfo = gpu_pack_transfer_info(GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, nbytes)
+    val tbuf = CreateGPUTransferBuffer(rd_gpu_device, tbinfo)
+    if tbuf == null {
+        ReleaseGPUTexture(rd_gpu_device, staging)
+        return 0
+    }
+    val cmd = AcquireGPUCommandBuffer(rd_gpu_device)
+    if cmd == null {
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUTexture(rd_gpu_device, staging)
+        return 0
+    }
+    if rd_gpu_ensure_depth(w, h) == 0 {
+        CancelGPUCommandBuffer(cmd)
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUTexture(rd_gpu_device, staging)
+        return 0
+    }
+    if rd_gpu_vtx_len > 0 {
+        PushGPUVertexUniformData(cmd, 0, rd_gpu_vtx_ubo, rd_gpu_vtx_len as u32)
+    }
+    if rd_gpu_frag_len > 0 {
+        PushGPUFragmentUniformData(cmd, 0, rd_gpu_frag_ubo, rd_gpu_frag_len as u32)
+    }
+    val color = gpu_pack_color_target_clear(staging, GPU_F32_0_1, GPU_F32_0_2, GPU_F32_0_35, GPU_F32_1)
+    val depth = gpu_pack_depth_target_clear(rd_gpu_depth_tex, GPU_F32_1)
+    val pass = BeginGPURenderPass(cmd, color, 1 as u32, depth)
+    if pass == null {
+        CancelGPUCommandBuffer(cmd)
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUTexture(rd_gpu_device, staging)
+        return 0
+    }
+    if rd_gpu_bind_and_draw(pass, rd_gpu_last_mesh, rd_gpu_last_tex) == 0 {
+        EndGPURenderPass(pass)
+        CancelGPUCommandBuffer(cmd)
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUTexture(rd_gpu_device, staging)
+        return 0
+    }
+    EndGPURenderPass(pass)
+    val copy = BeginGPUCopyPass(cmd)
+    val src = gpu_pack_texture_region_2d(staging, w, h)
+    val dst = gpu_pack_texture_transfer(tbuf, 0, w, h)
+    DownloadFromGPUTexture(copy, src, dst)
+    EndGPUCopyPass(copy)
+    if SubmitGPUCommandBuffer(cmd) == 0 {
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUTexture(rd_gpu_device, staging)
+        return 0
+    }
+    WaitForGPUIdle(rd_gpu_device)
+    val map = MapGPUTransferBuffer(rd_gpu_device, tbuf, 0)
+    if map == null {
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUTexture(rd_gpu_device, staging)
+        return 0
+    }
+    if rd_gpu_dump_rgb == null {
+        rd_gpu_dump_rgb = alloc(3)
+    }
+    val f = c.fopen(path as *const c.char, c"wb")
+    if f == null || rd_gpu_dump_rgb == null {
+        UnmapGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+        ReleaseGPUTexture(rd_gpu_device, staging)
+        return 0
+    }
+    c.fwrite(c"P6\n" as *const void, 1, 3 as usize, f!!)
+    rd_ppm_write_u32(f!!, w)
+    c.fwrite(c" " as *const void, 1, 1 as usize, f!!)
+    rd_ppm_write_u32(f!!, h)
+    c.fwrite(c"\n255\n" as *const void, 1, 5 as usize, f!!)
+    val bgra = rd_gpu_swap_fmt == GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
+    var y: u32 = 0
+    while (y < h) {
+        var x: u32 = 0
+        while (x < w) {
+            val off: i64 = ((y * w + x) * 4) as i64
+            if bgra {
+                rd_gpu_dump_rgb[0] = map[off + 2]
+                rd_gpu_dump_rgb[1] = map[off + 1]
+                rd_gpu_dump_rgb[2] = map[off]
+            } else {
+                rd_gpu_dump_rgb[0] = map[off]
+                rd_gpu_dump_rgb[1] = map[off + 1]
+                rd_gpu_dump_rgb[2] = map[off + 2]
+            }
+            c.fwrite(rd_gpu_dump_rgb as *const void, 1, 3 as usize, f!!)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    c.fclose(f!!)
+    UnmapGPUTransferBuffer(rd_gpu_device, tbuf)
+    ReleaseGPUTransferBuffer(rd_gpu_device, tbuf)
+    ReleaseGPUTexture(rd_gpu_device, staging)
+    return 1
+}

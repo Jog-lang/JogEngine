@@ -15,9 +15,10 @@ JogEngine/
   jog.mod                 # export …/look/graphics/mapui/hybrid/…
   docs/hybrid-systems.md  # hybrid 2D/3D systems map (scene…mapui + hybrid_demo)
   engine/math/ time/ core/ world/ (L4 archetypes) app/ fs/ platform_sdl/ scene/ bus/ level/ physics/ nav/ look/
-  engine/objects/ graphics/ mapui/ hybrid/ jobs/ assets/ msg/ collision/ render2d/ (UI kit) render3d/ audio/ persist/
+  engine/objects/ graphics/ mapui/ hybrid/ jobs/ assets/ msg/ collision/ render2d/ (UI kit) render3d/ render/ audio/ persist/
   deps/jog_sdl-*.jogz     # packed JogSDL (gitignored; scripts/pack-deps.sh)
   examples/core_loop/     # Clock/System/PhaseQueue/World/App smoke
+  examples/render_smoke/  # engine.render device smoke (CPU + fallback; Vulkan local)
   examples/hybrid_demo/   # tile/cube hybrid shell; content/ + meshes/ + content.jpk
   examples/raycaster/     # native 3D demo
     examples/tilemap2d/     # Phase 2 tiles+sprites+UI
@@ -80,6 +81,21 @@ JOGENGINE_CORE_SMOKE=1 ./out/core_loop
 
 (`jog_f32_bits` is in the JogCompiler runtime — no host `libf32bits`.)
 
+## Render device smoke
+
+```bash
+cd examples/render_smoke
+"$JOG_BUILD" build -o out/render_smoke
+JOGENGINE_RENDER_SMOKE=1 ./out/render_smoke          # cpu ok + fallback ok
+JOGENGINE_PRESENT=vulkan JOGENGINE_RENDER_SMOKE=1 ./out/render_smoke  # + gpu ok (local, needs a GPU)
+```
+
+`engine.render` is the generic device seam (`RenderDevice` + `RenderBackend`):
+window, backend choice + init-time CPU fallback, color fb + depth targets, texture/mesh
+handles, uniform push, indexed draw, present and PPM readback. CI proves the CPU soft-FB
+and forced-fallback phases headless (`SDL_VIDEODRIVER=dummy`); the Vulkan phase runs on
+the Fedora dev box.
+
 ## Hybrid demo shell
 
 ```bash
@@ -102,8 +118,9 @@ cd /home/plague_doc/Documents/Projects/Jog/JogEngine
 
 `.github/workflows/ci.yml` (GitHub Actions) — fast `check` job builds JogCompiler v2 + JogBuild v2,
 packs JogSDL from a sibling checkout (`scripts/pack-deps.sh`), and runs `jog-build check .`;
-`smoke` job then fetches/builds SDL3 (cached), builds the core_loop/raycaster/hybrid_demo
-examples, builds all three, and runs the core_loop smoke headless (`SDL_VIDEODRIVER=dummy`)
-to prove a real engine loop terminates under CI; the hybrid_demo/raycaster smokes are
+`smoke` job then fetches/builds SDL3 (cached), builds the core_loop/raycaster/hybrid_demo/
+render_smoke examples, builds all four, and runs the core_loop + render_smoke (CPU +
+fallback) smokes headless (`SDL_VIDEODRIVER=dummy`) to prove a real engine loop and the
+render device terminate under CI; the hybrid_demo/raycaster smokes are
 currently deferred to JOG-002.11 — both hang on GitHub runners (stall in the first
 dispatcher-parallel render; SIGTERM-immune; not reproducible locally).
