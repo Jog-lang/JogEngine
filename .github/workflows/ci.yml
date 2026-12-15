@@ -16,11 +16,11 @@ jobs:
         with:
           version: 0.14.1
 
-      - name: Checkout JogCompiler v2 (sibling build dep)
+      - name: Checkout JogCompiler develop (sibling build dep)
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogCompiler
-          ref: v2
+          ref: develop
           path: JogCompiler
 
       - name: Checkout JogBuild v2 (pack-capable jog-build)
@@ -85,11 +85,11 @@ jobs:
             libxkbcommon-x11-dev libglvnd-dev libgl1-mesa-dev libegl1-mesa-dev \
             libgles2-mesa-dev
 
-      - name: Checkout JogCompiler v2 (sibling build dep)
+      - name: Checkout JogCompiler develop (sibling build dep)
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogCompiler
-          ref: v2
+          ref: develop
           path: JogCompiler
 
       - name: Checkout JogBuild v2 (pack-capable jog-build)
