@@ -114,7 +114,8 @@ fn dungeon_arena_alloc(si: i64, n: i64): *byte {
     if (n <= 0) {
         return null
     }
-    // Value-receiver Arena.alloc (tip: *Arena / Allocator iface alloc SIGSEGVs — Friction).
+    // Value-receiver Arena.alloc; iface `with (a: mem.Allocator)` now dispatches
+    // correctly too (JOG-002.13, PR #98).
     if (si == 0) {
         val (raw, err) = dungeon_ar0.alloc(n as usize, 1)
         if (err != null) {
