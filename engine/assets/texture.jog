@@ -200,9 +200,9 @@ fn tex_decode_ppm(buf: *byte, n: i64, out: *byte, out_cap: i64): i64 {
     var p = 0
     var o = 0
     while (p < need) {
-        val r = buf[i + p]
-        val g = buf[i + p + 1]
-        val b = buf[i + p + 2]
+        val r = buf[i + p] & 255
+        val g = buf[i + p + 1] & 255
+        val b = buf[i + p + 2] & 255
         // AARRGGBB
         val argb = ARGB_OPAQUE + (r << 16) + (g << 8) + b
         tex_poke32(out, o, argb)

@@ -193,10 +193,11 @@ fn dungeon_peek64(p: *byte, i: i64): i64 {
 }
 
 fn dungeon_mix_seed(world_seed: i64, level_index: i64): i64 {
-    var x = world_seed + level_index * 0x9E3779B9
-    x = x ^ (x << 13)
+    var x = world_seed.wrappingAdd(level_index.wrappingMul(0x9E3779B9))
+    // wrappingMul(2**k) = wrapping left shift; the mixer drops high bits on purpose.
+    x = x ^ (x.wrappingMul(8192))
     x = x ^ (x >> 7)
-    x = x ^ (x << 17)
+    x = x ^ (x.wrappingMul(131072))
     if (x == 0) {
         return 0xA5A5A5A5
     }
@@ -205,7 +206,8 @@ fn dungeon_mix_seed(world_seed: i64, level_index: i64): i64 {
 
 fn dungeon_rng(state: *byte): i64 {
     var s = dungeon_peek64(state, 0)
-    s = s * 1103515245 + 12345
+    s = s.wrappingMul(1103515245)
+    s = s.wrappingAdd(12345)
     dungeon_poke64(state, 0, s)
     var out = s / 65536
     if (out < 0) {
