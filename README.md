@@ -119,8 +119,9 @@ cd /home/plague_doc/Documents/Projects/Jog/JogEngine
 `.github/workflows/ci.yml` (GitHub Actions) — fast `check` job builds JogCompiler v2 + JogBuild v2,
 packs JogSDL from a sibling checkout (`scripts/pack-deps.sh`), and runs `jog-build check .`;
 `smoke` job then fetches/builds SDL3 (cached), builds the core_loop/raycaster/hybrid_demo/
-render_smoke examples, builds all four, and runs the core_loop + render_smoke (CPU +
-fallback) smokes headless (`SDL_VIDEODRIVER=dummy`) to prove a real engine loop and the
-render device terminate under CI; the hybrid_demo/raycaster smokes are
-currently deferred to JOG-002.11 — both hang on GitHub runners (stall in the first
-dispatcher-parallel render; SIGTERM-immune; not reproducible locally).
+render_smoke examples, and runs the core_loop + render_smoke smokes headless
+(`SDL_VIDEODRIVER=dummy`). hybrid_demo + raycaster remain disabled in CI: wave-8 runs
+reproduced the historical JOG-002.11 hang on the runner even with fixed deps/pin
+(user-space busy-spin, `stat=R`, single thread, SIGTERM-immune) — runner repro obtained,
+diagnosis is next wave. Both smokes run locally (see their READMEs); JOG-002.11 tracker
+notes carry the evidence.

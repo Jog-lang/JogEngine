@@ -318,7 +318,8 @@ fn assets_content_stamp(rel: *byte): i64 {
     var h: i64 = n + 1
     var i: i64 = 0
     while (i < n) {
-        h = h * 131 + (Assets.scratch[i] & 255)
+        h = h.wrappingMul(131)
+        h = h.wrappingAdd(Assets.scratch[i] & 255)
         i = i + 1
     }
     return h
