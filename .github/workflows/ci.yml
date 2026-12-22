@@ -167,41 +167,37 @@ jobs:
           cat > /tmp/smoke_run.sh <<'EOF'
           #!/usr/bin/env bash
           # usage: smoke_run.sh <name> <cwd> <cmd...>
-          # Runs the smoke in the background; if it survives 45s, dumps per-thread
-          # state (stat/wchan), tests SIGTERM immunity, then SIGKILLs. Otherwise
-          # returns the smoke's real exit code and streams its output.
+          # Runs the smoke; waits up to 45s for a clean exit (reaping zombies so
+          # fast exits return immediately). If it survives, dumps per-thread state
+          # (stat/wchan), tests SIGTERM immunity, then SIGKILLs and returns 1.
+          # Otherwise returns the smoke's real exit code and streams its output.
           name="$1"; shift
           cd "$1"; shift
           "$@" > "/tmp/smoke_${name}.log" 2>&1 &
           pid=$!
-          sleep 45
-          stat=$(ps -p "$pid" -o stat= 2>/dev/null || echo exited)
-          case "$stat" in
-            Z*|X*)
-              wait "$pid"; code=$?
-              echo "smoke $name exited ($code)"
-              cat "/tmp/smoke_${name}.log"; rm -f "/tmp/smoke_${name}.log"; exit "$code"
-              ;;
-            D*)
-              echo "HANG($name): thread in uninterruptible D-state after 45s"
-              ps -L -p "$pid" -o tid,stat,wchan,comm
-              kill -KILL "$pid" 2>/dev/null || true
-              wait "$pid" 2>/dev/null || true
-              cat "/tmp/smoke_${name}.log"; exit 1
-              ;;
-            *)
-              echo "HANG($name): alive after 45s (stat=${stat}) — SIGTERM test:"
-              for t in /proc/$pid/task/*; do echo "  tid ${t##*/} wchan=$(cat "$t/wchan" 2>/dev/null || echo n/a)"; done
-              ps -L -p "$pid" -o tid,stat,wchan,comm || true
-              grep -E '^Threads|^State' "/proc/$pid/status" 2>/dev/null || true
-              kill -TERM "$pid" 2>/dev/null || true
-              sleep 3
-              if kill -0 "$pid" 2>/dev/null; then echo "SIGTERM-immune -> SIGKILL"; kill -KILL "$pid" 2>/dev/null || true; else echo "died on SIGTERM"; fi
-              wait "$pid" 2>/dev/null || true
-              cat "/tmp/smoke_${name}.log"; exit 1
-              ;;
+          deadline=$((SECONDS + 45))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            st=$(ps -p "$pid" -o stat= 2>/dev/null || echo gone)
+            case "$st" in Z*|X*|gone) break;; esac
+            sleep 1
+          done
+          st=$(ps -p "$pid" -o stat= 2>/dev/null || echo gone)
+          case "$st" in Z*|X*|gone)
+            wait "$pid" 2>/dev/null; code=$?
+            echo "smoke $name exited ($code)"
+            cat "/tmp/smoke_${name}.log"; rm -f "/tmp/smoke_${name}.log"; exit "$code"
+            ;;
           esac
-EOF
+          echo "HANG($name): alive after 45s (stat=${st})"
+          case "$st" in D*) echo "thread in uninterruptible D-state (SIGTERM-immune)";; esac
+          for t in /proc/$pid/task/*; do echo "  tid ${t##*/} wchan=$(cat "$t/wchan" 2>/dev/null || echo n/a)"; done
+          ps -L -p "$pid" -o tid,stat,wchan,comm || true
+          echo "SIGTERM test:"; kill -TERM "$pid" 2>/dev/null || true
+          sleep 3
+          if kill -0 "$pid" 2>/dev/null; then echo "SIGTERM-immune -> SIGKILL"; kill -KILL "$pid" 2>/dev/null || true; else echo "died on SIGTERM"; fi
+          wait "$pid" 2>/dev/null || true
+          cat "/tmp/smoke_${name}.log"; exit 1
+          EOF
           chmod +x /tmp/smoke_run.sh
 
       - name: "Smoke: hybrid_demo (headless, hang-dump)"
