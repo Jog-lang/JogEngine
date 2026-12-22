@@ -34,11 +34,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogSDL
-          # Pinned to commit 8883c10: jog.mod requires ./deps/jog_sdl-0.1.6.jogz
+          # Pinned to commit 7be5a4a: jog.mod requires ./deps/jog_sdl-0.1.6.jogz
           # and pack-deps names the artifact from JogSDL's version (0.1.6) —
           # a floating main would silently break engine CI on JogSDL's next
-          # version bump. Update pin + jog.mod together.
-          ref: 8883c1002f3f50399097f54ed1e5b7aebbf09c79
+          # version bump. Update pin + jog.mod together. 7be5a4a = post
+          # JOG-002.44 (byte-lane shift fix); the old 8883c10 pin predated it
+          # and packed an unfixed f32_slot_to_f64, which re-broke the
+          # hybrid/raycaster smokes on the runner (panic: shift overflow).
+          ref: 7be5a4af86dd7e328e251ab2040a12abc5089b7b
           path: JogSDL
 
       - name: Build JogCompiler v2 (bindgen off)
@@ -103,9 +106,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogSDL
-          # Pinned to commit 8883c10 (see check job): jog.mod requires
+          # Pinned to commit 7be5a4a (see check job): jog.mod requires
           # deps/jog_sdl-0.1.6.jogz; keep pin + jog.mod in lockstep.
-          ref: 8883c1002f3f50399097f54ed1e5b7aebbf09c79
+          ref: 7be5a4af86dd7e328e251ab2040a12abc5089b7b
           path: JogSDL
 
       - name: Build JogCompiler v2 (bindgen off)
