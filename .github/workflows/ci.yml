@@ -71,6 +71,7 @@ jobs:
     needs: check
     env:
       SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
     steps:
       - uses: actions/checkout@v4
 
@@ -161,16 +162,53 @@ jobs:
         env:
           JOGENGINE_RENDER_SMOKE: "1"
 
-      # JOG-002.11 re-enable: hybrid_demo + raycaster historically hung on
-      # ubuntu-latest runners in the first dispatcher-parallel render
-      # (SIGTERM-immune; not reproducible locally incl. CPU-quota matrix).
-      # Wave 8 (JOG-002.45 + JOG-002.44 follow-ups) unblocked the smokes
-      # locally (5/5 stable). This step is the runner-side verification.
-      - name: "Smoke: hybrid_demo (headless)"
-        run: cd examples/hybrid_demo && timeout -k 10 60 ../../out/hybrid_demo
+      - name: Write smoke hang-dump helper
+        run: |
+          cat > /tmp/smoke_run.sh <<'EOF'
+          #!/usr/bin/env bash
+          # usage: smoke_run.sh <name> <cwd> <cmd...>
+          # Runs the smoke in the background; if it survives 45s, dumps per-thread
+          # state (stat/wchan), tests SIGTERM immunity, then SIGKILLs. Otherwise
+          # returns the smoke's real exit code and streams its output.
+          name="$1"; shift
+          cd "$1"; shift
+          "$@" > "/tmp/smoke_${name}.log" 2>&1 &
+          pid=$!
+          sleep 45
+          stat=$(ps -p "$pid" -o stat= 2>/dev/null || echo exited)
+          case "$stat" in
+            Z*|X*)
+              wait "$pid"; code=$?
+              echo "smoke $name exited ($code)"
+              cat "/tmp/smoke_${name}.log"; rm -f "/tmp/smoke_${name}.log"; exit "$code"
+              ;;
+            D*)
+              echo "HANG($name): thread in uninterruptible D-state after 45s"
+              ps -L -p "$pid" -o tid,stat,wchan,comm
+              kill -KILL "$pid" 2>/dev/null || true
+              wait "$pid" 2>/dev/null || true
+              cat "/tmp/smoke_${name}.log"; exit 1
+              ;;
+            *)
+              echo "HANG($name): alive after 45s (stat=${stat}) — SIGTERM test:"
+              for t in /proc/$pid/task/*; do echo "  tid ${t##*/} wchan=$(cat "$t/wchan" 2>/dev/null || echo n/a)"; done
+              ps -L -p "$pid" -o tid,stat,wchan,comm || true
+              grep -E '^Threads|^State' "/proc/$pid/status" 2>/dev/null || true
+              kill -TERM "$pid" 2>/dev/null || true
+              sleep 3
+              if kill -0 "$pid" 2>/dev/null; then echo "SIGTERM-immune -> SIGKILL"; kill -KILL "$pid" 2>/dev/null || true; else echo "died on SIGTERM"; fi
+              wait "$pid" 2>/dev/null || true
+              cat "/tmp/smoke_${name}.log"; exit 1
+              ;;
+          esac
+EOF
+          chmod +x /tmp/smoke_run.sh
+
+      - name: "Smoke: hybrid_demo (headless, hang-dump)"
+        run: /tmp/smoke_run.sh hybrid_demo examples/hybrid_demo ../../out/hybrid_demo
         env:
           JOGENGINE_HYBRID_SMOKE: "1"
-      - name: "Smoke: raycaster (headless)"
-        run: timeout -k 10 60 ./out/raycaster
+      - name: "Smoke: raycaster (headless, hang-dump)"
+        run: /tmp/smoke_run.sh raycaster . ./out/raycaster
         env:
           JOGENGINE_RAYCASTER_SMOKE: "1"
