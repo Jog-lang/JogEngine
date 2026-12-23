@@ -34,14 +34,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogSDL
-          # Pinned to commit 7be5a4a: jog.mod requires ./deps/jog_sdl-0.1.6.jogz
-          # and pack-deps names the artifact from JogSDL's version (0.1.6) —
+          # Pinned to commit 3512c0c: jog.mod requires ./deps/jog_sdl-0.1.7.jogz
+          # and pack-deps names the artifact from JogSDL's version (0.1.7) —
           # a floating main would silently break engine CI on JogSDL's next
-          # version bump. Update pin + jog.mod together. 7be5a4a = post
-          # JOG-002.44 (byte-lane shift fix); the old 8883c10 pin predated it
-          # and packed an unfixed f32_slot_to_f64, which re-broke the
-          # hybrid/raycaster smokes on the runner (panic: shift overflow).
-          ref: 7be5a4af86dd7e328e251ab2040a12abc5089b7b
+          # version bump. Update pin + jog.mod together. 3512c0c = post
+          # JOG-002.11 (mask SDL3 bool-return externs to the low byte);
+          # 7be5a4a predated it and packed an unmasked SDL_PollEvent that
+          # re-broke the hybrid/raycaster smokes on the runner (spin).
+          ref: 3512c0ca9fd032628ae4931927019774a950806a
           path: JogSDL
 
       - name: Build JogCompiler v2 (bindgen off)
@@ -107,9 +107,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogSDL
-          # Pinned to commit 7be5a4a (see check job): jog.mod requires
-          # deps/jog_sdl-0.1.6.jogz; keep pin + jog.mod in lockstep.
-          ref: 7be5a4af86dd7e328e251ab2040a12abc5089b7b
+          # Pinned to commit 3512c0c (see check job): jog.mod requires
+          # deps/jog_sdl-0.1.7.jogz; keep pin + jog.mod in lockstep.
+          ref: 3512c0ca9fd032628ae4931927019774a950806a
           path: JogSDL
 
       - name: Build JogCompiler v2 (bindgen off)
@@ -162,19 +162,17 @@ jobs:
         env:
           JOGENGINE_RENDER_SMOKE: "1"
 
-      # JOG-002.11: hybrid_demo + raycaster were re-enabled in wave 8 (JOG-002.45
-      # smoke unblock). Wave-8 CI runs reproduced the historical hang on
-      # ubuntu-latest with fixed deps + fixed pin: run 51017150268 exit 137
-      # (SIGTERM-immune), run 51023494591 hang-dump showed ALIVE after 45s
-      # stat=R, single TID, wchan=0, SIGTERM-immune — a user-space busy-spin,
-      # not a D-state audio/syscall probe (SDL_AUDIODRIVER=dummy did not help).
-      # Compiler skew ruled out (CI develop == local pin 536b144). Runner repro
-      # obtained; diagnosis is next wave. Keep these disabled until .11 closes.
-      # - name: "Smoke: hybrid_demo (headless)"
-      #   run: cd examples/hybrid_demo && timeout -k 10 60 ../../out/hybrid_demo
-      #   env:
-      #     JOGENGINE_HYBRID_SMOKE: "1"
-      # - name: "Smoke: raycaster (headless)"
-      #   run: timeout -k 10 60 ./out/raycaster
-      #   env:
-      #     JOGENGINE_RAYCASTER_SMOKE: "1"
+      # JOG-002.11 root cause: JogSDL bound SDL3's `bool SDL_PollEvent` (ABI:
+      # only the low return byte `al` is guaranteed) as Jog `i32`, and Jog reads
+      # the full 64-bit return register — so `false` in garbage-filled upper
+      # bytes read as "true" and the drain loop spun in the pump forever
+      # (was: runner hang 45s+, SIGTERM-immune, zero enqueued events). Fixed by
+      # masking in the JogSDL wrapper (`& 255`), SDK 0.1.7. Re-enabled clean.
+      - name: "Smoke: hybrid_demo (headless)"
+        run: cd examples/hybrid_demo && timeout -k 10 60 ../../out/hybrid_demo
+        env:
+          JOGENGINE_HYBRID_SMOKE: "1"
+      - name: "Smoke: raycaster (headless)"
+        run: timeout -k 10 60 ./out/raycaster
+        env:
+          JOGENGINE_RAYCASTER_SMOKE: "1"
