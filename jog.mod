@@ -35,7 +35,7 @@ export engine.audio
 export engine.persist
 
 # timing uses jog_sdl.sdl GetTicks/Delay.
-require jog_sdl ./deps/jog_sdl-0.1.6.jogz
+require jog_sdl ./deps/jog_sdl-0.1.7.jogz
 
 link.linux SDL3
 link.emscripten SDL3
