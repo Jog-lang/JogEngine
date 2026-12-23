@@ -34,14 +34,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogSDL
-          # Pinned to commit 3512c0c: jog.mod requires ./deps/jog_sdl-0.1.7.jogz
+          # Pinned to commit 4937956: jog.mod requires ./deps/jog_sdl-0.1.7.jogz
           # and pack-deps names the artifact from JogSDL's version (0.1.7) —
           # a floating main would silently break engine CI on JogSDL's next
-          # version bump. Update pin + jog.mod together. 3512c0c = post
-          # JOG-002.11 (mask SDL3 bool-return externs to the low byte);
-          # 7be5a4a predated it and packed an unmasked SDL_PollEvent that
-          # re-broke the hybrid/raycaster smokes on the runner (spin).
-          ref: 3512c0ca9fd032628ae4931927019774a950806a
+          # version bump. Update pin + jog.mod together. 4937956 = post
+          # JOG-002.11 merge (#44: mask SDL3 bool-return externs to the low
+          # byte); 7be5a4a predated it and packed an unmasked SDL_PollEvent
+          # that re-broke the hybrid/raycaster smokes on the runner (spin).
+          ref: 4937956c0c0145e012e4ce6e1884d408c3e47377
           path: JogSDL
 
       - name: Build JogCompiler v2 (bindgen off)
@@ -107,9 +107,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Jog-lang/JogSDL
-          # Pinned to commit 3512c0c (see check job): jog.mod requires
+          # Pinned to commit 4937956 (see check job): jog.mod requires
           # deps/jog_sdl-0.1.7.jogz; keep pin + jog.mod in lockstep.
-          ref: 3512c0ca9fd032628ae4931927019774a950806a
+          ref: 4937956c0c0145e012e4ce6e1884d408c3e47377
           path: JogSDL
 
       - name: Build JogCompiler v2 (bindgen off)
