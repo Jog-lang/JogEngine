@@ -6,11 +6,10 @@
 // SPIR-V). init tries the preferred backend and falls back to CPU at init time only;
 // backend() reports the actual choice. CPU soft FB stays the correctness oracle.
 //
-// State is *byte / i64 handles only (no one-word struct-typed fields or globals —
-// see Friction 2026-12-14). Window/handle creation uses the JogSDL raw externs so the
+// State is *byte / i64 handles only. Window/handle creation uses the JogSDL raw externs so the
 // device never stores an SDL Window/Renderer/Texture value.
 //
-// Constraints: every entry point <= 6 stack args; main-thread present; no go/coroutines.
+// Constraints: main-thread present; no go/coroutines.
 
 import jog_sdl.sdl
 

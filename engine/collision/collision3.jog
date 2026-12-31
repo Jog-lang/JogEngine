@@ -73,7 +73,7 @@ fn coll_aabb3_set_b(x: f64, y: f64, z: f64, w: f64, h: f64, d: f64) {
     coll_aabb3_b_d(d)
 }
 
-// Honest 12×f64 overlap (Jog↔Jog stack args; SysV 16-byte pad in JogCompiler #43).
+// Honest 12×f64 overlap (Jog↔Jog stack args).
 fn coll_aabb3_overlap(ax: f64, ay: f64, az: f64, aw: f64, ah: f64, ad: f64, bx: f64, by: f64, bz: f64, bw: f64, bh: f64, bd: f64): i64 {
     if (ax + aw <= bx) {
         return 0

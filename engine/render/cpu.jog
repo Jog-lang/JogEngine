@@ -6,8 +6,7 @@
 // the window renderer, present. Relative-mouse lock is applied by RenderDevice;
 // SdlShell's `Plat.rel_drain` gating stays in platform_sdl (no import here).
 //
-// SDL handles are i64 raw pointers (no one-word struct fields/globals — Friction
-// 2026-12-14); creation uses the JogSDL raw externs.
+// SDL handles are i64 raw pointers; creation uses the JogSDL raw externs.
 
 import jog_sdl.sdl
 

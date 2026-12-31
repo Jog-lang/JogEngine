@@ -1,4 +1,4 @@
-// Main-thread frame message queue (Phase 2). Chan/select later — Friction track.
+// Main-thread frame message queue (Phase 2).
 // Events are five i64 slots (type, a, b, c, d) in a ring; no struct returns.
 
 import std.bytes

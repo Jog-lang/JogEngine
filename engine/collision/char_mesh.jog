@@ -1,5 +1,5 @@
 // engine.collision — vertical-capsule character controller over the static triangle mesh.
-// Same package as mesh_bvh.jog. State lives in package scalars (≤6 args, SysV Friction):
+// Same package as mesh_bvh.jog. State lives in package scalars:
 // cm_char_place / cm_char_params, then cm_char_step(dx, dy, dt) each frame.
 // Moves by free-space tests (never penetrates): horizontal substeps with step-up and axis slide,
 // downhill ground snap, gravity + landing bisection, ceiling stop, optional jump impulse.

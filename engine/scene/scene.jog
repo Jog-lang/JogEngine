@@ -166,7 +166,7 @@ fn *Scene.init_floors(map_w: i64, map_h: i64, floors: i64, cube_cap: i64): i64 {
     return 1
 }
 
-/** Scratch for `Scene.attach_from` — avoids >6 SysV args (Friction). */
+/** Scratch for `Scene.attach_from`. */
 object SceneAttach {
     tiles: *byte
     rots: *byte

@@ -7,7 +7,7 @@
 // kind+ud handler shape (same idea as PhaseQueue SystemRunner).
 // Scene: SCENE_HOOK_EVENTS → Scene.events_begin/end call bus_frame_*; SIM dispatch
 // stays demo-owned (needs a BusRunner). Overflow drops oldest (bus_dropped++).
-// Chan/select later — frame ring until then (same interim as engine.msg). No Dust2.
+// Frame ring by design (same interim as engine.msg). No Dust2.
 
 import std.bytes
 

@@ -18,10 +18,8 @@ val DUNGEON_CUBE_CAP: i64 = 32
 val DUNGEON_ARENA_CHUNK: usize = 65536
 val DUNGEON_BSP_MIN: i64 = 5
 val DUNGEON_BSP_GUTTER: i64 = 1
-// Tip `size(T)` under-reports some structs (Friction) — over-allocate LevelSlot storage.
-val DUNGEON_SLOT_BYTES: i64 = 8192
 
-/** One resident Level: Scene + Object markers + stairs cells (arena is parallel). */
+/** One resident Level: Scene + Object markers + stairs cells, arena embedded. */
 struct LevelSlot {
     index: i64
     seed: i64
@@ -32,18 +30,9 @@ struct LevelSlot {
     stairs_up_tx: i64
     stairs_up_ty: i64
     arena_live: i64
+    arena: arenas.Arena
     scene: Scene
 }
-
-// Arenas live as package vars — embedding Arena inside a heap LevelSlot SIGSEGVs on release (Friction).
-var dungeon_ar0: arenas.Arena
-var dungeon_ar1: arenas.Arena
-var dungeon_ar2: arenas.Arena
-var dungeon_ar3: arenas.Arena
-var dungeon_ar4: arenas.Arena
-var dungeon_ar5: arenas.Arena
-var dungeon_ar6: arenas.Arena
-var dungeon_ar7: arenas.Arena
 
 object Dungeon {
     world_seed: i64
@@ -53,126 +42,23 @@ object Dungeon {
     n_resident: i64
 }
 
-fn dungeon_arena_ptr(si: i64): *arenas.Arena {
-    if (si == 0) {
-        return &dungeon_ar0
-    }
-    if (si == 1) {
-        return &dungeon_ar1
-    }
-    if (si == 2) {
-        return &dungeon_ar2
-    }
-    if (si == 3) {
-        return &dungeon_ar3
-    }
-    if (si == 4) {
-        return &dungeon_ar4
-    }
-    if (si == 5) {
-        return &dungeon_ar5
-    }
-    if (si == 6) {
-        return &dungeon_ar6
-    }
-    return &dungeon_ar7
-}
-
-fn dungeon_arena_init(si: i64) {
-    if (si == 0) {
-        dungeon_ar0 = arenas.init(DUNGEON_ARENA_CHUNK)
-        return
-    }
-    if (si == 1) {
-        dungeon_ar1 = arenas.init(DUNGEON_ARENA_CHUNK)
-        return
-    }
-    if (si == 2) {
-        dungeon_ar2 = arenas.init(DUNGEON_ARENA_CHUNK)
-        return
-    }
-    if (si == 3) {
-        dungeon_ar3 = arenas.init(DUNGEON_ARENA_CHUNK)
-        return
-    }
-    if (si == 4) {
-        dungeon_ar4 = arenas.init(DUNGEON_ARENA_CHUNK)
-        return
-    }
-    if (si == 5) {
-        dungeon_ar5 = arenas.init(DUNGEON_ARENA_CHUNK)
-        return
-    }
-    if (si == 6) {
-        dungeon_ar6 = arenas.init(DUNGEON_ARENA_CHUNK)
-        return
-    }
-    dungeon_ar7 = arenas.init(DUNGEON_ARENA_CHUNK)
-}
-
 fn dungeon_arena_alloc(si: i64, n: i64): *byte {
     if (n <= 0) {
         return null
     }
-    // Value-receiver Arena.alloc; iface `with (a: mem.Allocator)` now dispatches
-    // correctly too (JOG-002.13, PR #98).
-    if (si == 0) {
-        val (raw, err) = dungeon_ar0.alloc(n as usize, 1)
-        if (err != null) {
-            return null
-        }
-        return raw.ptr as *byte
+    val slot = dungeon_slot_at(si)
+    if (slot == null) {
+        return null
     }
-    if (si == 1) {
-        val (raw, err) = dungeon_ar1.alloc(n as usize, 1)
-        if (err != null) {
-            return null
-        }
-        return raw.ptr as *byte
-    }
-    if (si == 2) {
-        val (raw, err) = dungeon_ar2.alloc(n as usize, 1)
-        if (err != null) {
-            return null
-        }
-        return raw.ptr as *byte
-    }
-    if (si == 3) {
-        val (raw, err) = dungeon_ar3.alloc(n as usize, 1)
-        if (err != null) {
-            return null
-        }
-        return raw.ptr as *byte
-    }
-    if (si == 4) {
-        val (raw, err) = dungeon_ar4.alloc(n as usize, 1)
-        if (err != null) {
-            return null
-        }
-        return raw.ptr as *byte
-    }
-    if (si == 5) {
-        val (raw, err) = dungeon_ar5.alloc(n as usize, 1)
-        if (err != null) {
-            return null
-        }
-        return raw.ptr as *byte
-    }
-    if (si == 6) {
-        val (raw, err) = dungeon_ar6.alloc(n as usize, 1)
-        if (err != null) {
-            return null
-        }
-        return raw.ptr as *byte
-    }
-    val (raw, err) = dungeon_ar7.alloc(n as usize, 1)
+    // Value-receiver Arena.alloc on the embedded arena field (fd address form).
+    val (raw, err) = (&slot.arena).alloc(n as usize, 1)
     if (err != null) {
         return null
     }
     return raw.ptr as *byte
 }
 
-/** Init Scene buffers from the slot's package Arena (value-receiver alloc + Scene.attach_from). */
+/** Init Scene buffers from the slot's embedded Arena (value-receiver alloc + Scene.attach_from). */
 fn dungeon_scene_init_a(si: i64, s: *Scene, floors: i64): i64 {
     val cells = DUNGEON_MAP_W * DUNGEON_MAP_H * floors
     SceneAttach.tiles = dungeon_arena_alloc(si, cells)
@@ -547,8 +433,7 @@ fn dungeon_unload_slot(si: i64) {
         slot.obj_id = 0 - 1
     }
     if (slot.arena_live != 0) {
-        val ap = dungeon_arena_ptr(si)
-        ap.release()
+        (&slot.arena).release()
         slot.arena_live = 0
     }
     slot.scene.detach_buffers()
@@ -570,7 +455,7 @@ fn dungeon_load_into(si: i64, level_index: i64, world: *World): i64 {
     }
     slot.index = level_index
     slot.seed = dungeon_mix_seed(Dungeon.world_seed, level_index)
-    dungeon_arena_init(si)
+    slot.arena = arenas.init(DUNGEON_ARENA_CHUNK)
     slot.arena_live = 1
     slot.scene = scene_empty()
     var floors: i64 = 1
@@ -578,7 +463,7 @@ fn dungeon_load_into(si: i64, level_index: i64, world: *World): i64 {
         floors = HYBRID_FLOORS
     }
     if (dungeon_scene_init_a(si, &slot.scene, floors) == 0) {
-        dungeon_arena_ptr(si).release()
+        (&slot.arena).release()
         slot.arena_live = 0
         slot.index = 0
         return 0
@@ -637,7 +522,7 @@ fn Dungeon.init(world_seed: i64, world_root: i64, world: *World): i64 {
     }
     var i: i64 = 0
     while (i < DUNGEON_SLOT_CAP) {
-        val raw = alloc(DUNGEON_SLOT_BYTES)
+        val raw = alloc(size(LevelSlot))
         if (raw == null) {
             return 0
         }

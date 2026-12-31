@@ -1,5 +1,5 @@
 // engine.collision — static triangle mesh + AABB BVH + capsule/sphere narrowphase (Option 2).
-// Same package as collision.jog / collision3.jog. Scalar / SoA APIs; ≤6 args (SysV Friction).
+// Same package as collision.jog / collision3.jog. Scalar / SoA APIs.
 // Build: add triangles or axis boxes → cm_build_bvh. Query: capsule/sphere AABB vs BVH,
 // closest-feature tests, iterative push-out (2–4 passes). Contacts in cm_out_*.
 
@@ -74,7 +74,7 @@ var cm_out_y: f64 = 0.0
 var cm_out_z: f64 = 0.0
 var cm_out_hit: i64 = 0
 
-// Narrowphase scratch (set before helpers; avoids >6 args).
+// Narrowphase scratch (set before helpers).
 var cm_px: f64 = 0.0
 var cm_py: f64 = 0.0
 var cm_pz: f64 = 0.0

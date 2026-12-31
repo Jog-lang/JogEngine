@@ -253,7 +253,7 @@ fn r3d_level_pixels(): i64 {
     return lr_pixels
 }
 
-// World-point scratch for shade (≤6 args — SysV 7th-arg Friction).
+// World-point scratch for shade.
 var lr_wx: f64 = 0.0
 var lr_wy: f64 = 0.0
 var lr_wz: f64 = 0.0

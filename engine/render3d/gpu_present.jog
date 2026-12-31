@@ -60,7 +60,7 @@ var r3d_glow_g: f64 = 0.75
 var r3d_glow_b: f64 = 1.0
 var r3d_glow_radius: f64 = 2.5
 
-// jog_f32_bits provided by JogCompiler runtime (Wave 1 Friction — no host libf32bits).
+// jog_f32_bits provided by JogCompiler runtime.
 extern {
     fn jog_f32_bits(d: f64): u32
 }

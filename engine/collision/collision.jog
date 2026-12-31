@@ -42,9 +42,10 @@ fn coll_peek64(p: *byte, i: i64): i64 {
 }
 
 fn coll_pokef(p: *byte, i: i64, v: f64) {
-    // Store f64 bits via integer transmute is Friction; store as scaled i64 milli-units.
-    // Keep a float literal in the mul chain (load*const can lower to imul).
-    // Callers should keep world coords non-negative (unsigned poke64 rebuild).
+    // SoA buffers are i64; `f64 as u64` is a numeric conversion (not bit-pattern), so
+    // coords go in as scaled i64 milli-units. Keep a float literal in the mul chain
+    // (load*const can lower to imul). Callers should keep world coords non-negative
+    // (unsigned poke64 rebuild).
     val milli = (v * MILLI_SCALE) as i64
     if (milli < 0) {
         coll_poke64(p, i, 0)
